@@ -310,6 +310,7 @@ async fn installation_ids(state: &AppState, account: &GitHubAccount) -> AppResul
         .await?
         .into_iter()
         .filter(|item| item.get("app_id").and_then(Value::as_i64) == Some(app_id))
+        .filter(|item| item.get("suspended_at").map_or(true, Value::is_null))
         .filter_map(|item| item.get("id").and_then(Value::as_i64))
         .collect())
 }

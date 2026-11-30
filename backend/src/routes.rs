@@ -236,6 +236,17 @@ async fn create_project(
         let Json(project) = get_project(State(state), Extension(auth_user), Path(id)).await?;
         return Ok((StatusCode::OK, Json(project)));
     }
+    let repo_taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 AND lower(repo_url)=lower($2) \
+         AND status != 'deleted' AND deletion_requested_at IS NULL)",
+    )
+    .bind(auth_user.id)
+    .bind(&req.repo_url)
+    .fetch_one(&mut *tx)
+    .await?;
+    if repo_taken {
+        return Err(AppError::Conflict("Este repositorio ya está registrado en tu cuenta.".into()));
+    }
     for sequence in 1..=1000 {
         let suffix = if sequence == 1 { String::new() } else { format!("-{sequence}") };
         let prefix = base_slug.chars().take(49 - suffix.len()).collect::<String>();

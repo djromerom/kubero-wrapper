@@ -41,7 +41,7 @@ test('cliente API → proxy Vite → backend Rust → PostgreSQL reales', { time
     assert.ok(registered.user.id && registered.token);
     assert.equal(registered.user.email, email);
     await assert.rejects(api.register({ name: 'Duplicate', email, password }), /Email already registered/);
-    await assert.rejects(api.login({ email, password: 'wrong-password' }), /Unauthorized/);
+    await assert.rejects(api.login({ email, password: 'wrong-password' }), /Credenciales inválidas/);
     const login = await api.login({ email, password });
     assert.equal(login.user.id, registered.user.id);
     storage.set('token', login.token);

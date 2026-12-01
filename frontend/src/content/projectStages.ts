@@ -1,5 +1,18 @@
 import type { Project } from '../api';
-export const projectCiStage = (project: Project) => project.ci ? `ci_${project.ci.status}` : project.status;
+const CI_CONFIGURATION_BLOCK_PREFIXES = [
+  'CI pendiente de conexión',
+  'La configuración central de CI',
+  'El modo de prueba sólo admite',
+];
+
+const isCiConfigurationBlock = (message: string | null | undefined) =>
+  !!message && CI_CONFIGURATION_BLOCK_PREFIXES.some((prefix) => message.startsWith(prefix));
+
+export const projectCiStage = (project: Project) => {
+  if (!project.ci) return project.status;
+  if (project.ci.status === 'blocked' && isCiConfigurationBlock(project.ci.message)) return 'ci_pending';
+  return `ci_${project.ci.status}`;
+};
 export type ProjectStageId = 'queued' | 'failed' | 'deploying' | 'deployed';
 
 interface ProjectStage {
@@ -14,7 +27,7 @@ interface ProjectStage {
 export const projectStages: ProjectStage[] = [
   {
     id: 'queued',
-    label: 'CI en cola',
+    label: 'CI pendiente',
     statuses: ['ci_queued', 'ci_submitting', 'ci_pending', 'pending', 'approved', 'adapting'],
     color: 'bg-violet-600',
     track: 'bg-violet-100',

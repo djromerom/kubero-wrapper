@@ -115,7 +115,7 @@ async fn register(
         .await?;
 
     if existing > 0 {
-        return Err(AppError::Conflict("Email already registered".into()));
+        return Err(AppError::Conflict("Ese correo ya está registrado".into()));
     }
 
     let password_hash = auth::hash_password(&req.password)?;

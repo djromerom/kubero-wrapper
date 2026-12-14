@@ -6,6 +6,11 @@ infraestructura. No contiene pasos de Kubero, Kubernetes, Helm o modificación d
 Registry. El resultado esperado es **Imagen publicada**, no una página desplegada.
 Contrato obligatorio: [ci-integration.md, v2](ci-integration.md).
 
+La implementación Rust de la extensión está en `services/atlas-ci-config`, dentro
+de este repositorio y con contenedor propio. Su plantilla termina deliberadamente
+con `publication-not-configured` (salida 78): todavía debe integrarse y validarse
+el publicador protegido antes de ejecutar la habilitación de esta guía.
+
 ## 1. Entrega externa necesaria
 
 - Woodpecker 3.18 accesible por HTTPS; repositorio piloto activado y cuenta técnica

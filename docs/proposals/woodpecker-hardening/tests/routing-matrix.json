@@ -1,0 +1,17 @@
+{
+  "canaryRepo": "REPLACE_OWNER/REPLACE_CANARY_REPO",
+  "pilotRepo": "fixture/atlas-ci-test",
+  "cases": [
+    {"name":"pilot unchanged", "repo":"fixture/atlas-ci-test", "labels":{"platform":"linux/arm64"}, "current":true,"canary":false},
+    {"name":"canary correctly selected", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"atlas-canary":"native-v1","platform":"linux/arm64","backend":"kubernetes"}, "current":false,"canary":true},
+    {"name":"canary without selector falls back to current", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"platform":"linux/arm64"}, "current":true,"canary":false},
+    {"name":"empty selector is ignored by current", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"atlas-canary":"","platform":"linux/arm64"}, "current":true,"canary":false},
+    {"name":"wrong selector has no eligible agent", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"atlas-canary":"native-v2"}, "current":false,"canary":false},
+    {"name":"other repository with canary selector", "repo":"fixture/other", "labels":{"atlas-canary":"native-v1"}, "current":false,"canary":false},
+    {"name":"repository selector cannot spoof canonical repo", "repo":"fixture/other", "labels":{"repo":"REPLACE_OWNER/REPLACE_CANARY_REPO","atlas-canary":"native-v1"}, "current":false,"canary":false},
+    {"name":"amd64 job is not an arm64 canary", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"atlas-canary":"native-v1","platform":"linux/amd64"}, "current":false,"canary":false},
+    {"name":"canary cannot force old hostname", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"atlas-canary":"native-v1","hostname":"woodpecker-agent-0"}, "current":false,"canary":false},
+    {"name":"missing canonical repo is rejected by required repo", "repo":null, "labels":{"atlas-canary":"native-v1"}, "current":false,"canary":false},
+    {"name":"extra workflow missing canary selector", "repo":"REPLACE_OWNER/REPLACE_CANARY_REPO", "labels":{"backend":"kubernetes"}, "current":true,"canary":false}
+  ]
+}

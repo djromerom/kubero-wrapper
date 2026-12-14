@@ -1,0 +1,64 @@
+{
+  "body": "{\"netrc\":null,\"pipeline\":{\"author\":\"atlas-service\",\"branch\":\"main\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"event\":\"manual\",\"id\":0,\"message\":\"MANUAL: atlas:11111111-1111-4111-8111-111111111111 @ main\",\"number\":0},\"repo\":{\"forge_url\":\"https://github.com/team/app\",\"full_name\":\"team/app\",\"id\":11,\"private\":false}}\n",
+  "content_digest": "sha-256=:8RGeNQhyk7Uy7jong73mCIgjju0tCPjWOBCALwQfjT0=:",
+  "content_type": "application/json",
+  "legacy": {
+    "body": "{\"netrc\":null,\"pipeline\":{\"author\":\"atlas-service\",\"branch\":\"main\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"event\":\"manual\",\"id\":0,\"message\":\"MANUAL: atlas:11111111-1111-4111-8111-111111111111 @ main\",\"number\":0},\"repo\":{\"forge_url\":\"https://github.com/team/app\",\"full_name\":\"team/app\",\"id\":11,\"private\":false}}\n",
+    "date": "Tue, 24 Nov 2026 12:00:00 GMT",
+    "digest": "SHA-256=8RGeNQhyk7Uy7jong73mCIgjju0tCPjWOBCALwQfjT0=",
+    "signature": "keyId=\"woodpecker-ci-extensions\",algorithm=\"ed25519\",headers=\"(request-target) date digest\",signature=\"6cWolW+u4W67iISB6Ryr66gA3OhU7kB4D/XntazJu+TIts7wKc0Rh7/f3mM2ZhcrR3Ck3nHvSAKpIcla6JbSBw==\"",
+    "signature_base": "(request-target): post /ciconfig\ndate: Tue, 24 Nov 2026 12:00:00 GMT\ndigest: SHA-256=8RGeNQhyk7Uy7jong73mCIgjju0tCPjWOBCALwQfjT0=",
+    "signature_bytes": "6cWolW+u4W67iISB6Ryr66gA3OhU7kB4D/XntazJu+TIts7wKc0Rh7/f3mM2ZhcrR3Ck3nHvSAKpIcla6JbSBw=="
+  },
+  "method": "POST",
+  "name": "public",
+  "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=\n-----END PUBLIC KEY-----\n",
+  "requests": [
+    {
+      "body": "{\"netrc\":null,\"pipeline\":{\"author\":\"atlas-service\",\"branch\":\"main\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"event\":\"manual\",\"id\":0,\"message\":\"MANUAL: atlas:11111111-1111-4111-8111-111111111111 @ main\",\"number\":0},\"repo\":{\"forge_url\":\"https://github.com/team/app\",\"full_name\":\"team/app\",\"id\":11,\"private\":false}}\n",
+      "content_digest": "sha-256=:8RGeNQhyk7Uy7jong73mCIgjju0tCPjWOBCALwQfjT0=:",
+      "content_type": "application/json",
+      "method": "POST",
+      "name": "public",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=\n-----END PUBLIC KEY-----\n",
+      "signature": "woodpecker-ci-extensions=:HqFwqvCwEwjeOHpz9Q5ntlBgRLu0XUr7BT6zrG7pYU105ketaySs7z59pEvamNrXzwPTMtgqOqfwlBTAmgdnCQ==:",
+      "signature_input": "woodpecker-ci-extensions=(\"@request-target\" \"content-digest\");created=1795524825;alg=\"ed25519\"",
+      "source": "Woodpecker v3.18.0 utils/http.go client profile / github.com/yaronf/httpsign v0.5.2; captured loopback HTTP",
+      "target": "/ciconfig"
+    },
+    {
+      "body": "{\"configuration\":[{\"data\":\"# prueba: \\u003c\\u003e\\u0026 café 世界\\nsteps: []\\n\",\"name\":\".woodpecker.yml\"}],\"netrc\":null,\"pipeline\":{\"author\":\"atlas-service\",\"branch\":\"main\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"event\":\"manual\",\"id\":0,\"message\":\"MANUAL: atlas:11111111-1111-4111-8111-111111111111 @ main\",\"number\":0},\"repo\":{\"forge_url\":\"https://github.com/team/app\",\"full_name\":\"team/app\",\"id\":11,\"private\":false}}\n",
+      "content_digest": "sha-256=:5NYsGmi7vmQhfvTnsyHIcbC37GW7hEA74bC1devbP+o=:",
+      "content_type": "application/json",
+      "method": "POST",
+      "name": "unicode-configuration",
+      "signature": "woodpecker-ci-extensions=:Vv1FmGqFw2zPwPETITlO5qshfuem/uTl9ZjPvAD0uyc9SQoHnJjxDPkTDo5vEL+2GyzWQdKgLdSfLevr2ns1Bg==:",
+      "signature_input": "woodpecker-ci-extensions=(\"@request-target\" \"content-digest\");created=1795524825;alg=\"ed25519\"",
+      "target": "/ciconfig"
+    },
+    {
+      "body": "{\"configuration\":[{\"data\":\"# prueba: \\u003c\\u003e\\u0026 café 世界\\nsteps: []\\n\",\"name\":\".woodpecker.yml\"}],\"netrc\":null,\"pipeline\":{\"author\":\"atlas-service\",\"branch\":\"main\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"event\":\"manual\",\"id\":0,\"message\":\"MANUAL: atlas:11111111-1111-4111-8111-111111111111 @ main\",\"number\":0},\"repo\":{\"forge_url\":\"https://github.com/team/app\",\"full_name\":\"team/app\",\"id\":11,\"private\":false}}\n",
+      "content_digest": "sha-256=:5NYsGmi7vmQhfvTnsyHIcbC37GW7hEA74bC1devbP+o=:",
+      "content_type": "application/json",
+      "method": "POST",
+      "name": "query",
+      "signature": "woodpecker-ci-extensions=:ri1T8WsBLBUdM+/P3zc9CagoqbBgpcoN10SNoY5RhiQEFMnydz98iJOM0OOvhIbS/lAqrCttPUiz5AFwi93GBA==:",
+      "signature_input": "woodpecker-ci-extensions=(\"@request-target\" \"content-digest\");created=1795524825;alg=\"ed25519\"",
+      "target": "/ciconfig?tenant=atlas"
+    },
+    {
+      "body": "{\"configuration\":[{\"data\":\"# prueba: \\u003c\\u003e\\u0026 café 世界\\nsteps: []\\n\",\"name\":\".woodpecker.yml\"}],\"netrc\":null,\"pipeline\":{\"author\":\"atlas-service\",\"branch\":\"main\",\"commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"event\":\"manual\",\"id\":0,\"message\":\"MANUAL: atlas:11111111-1111-4111-8111-111111111111 @ main\",\"number\":0},\"repo\":{\"forge_url\":\"https://github.com/team/app\",\"full_name\":\"team/app\",\"id\":11,\"private\":false}}\n",
+      "content_digest": "sha-256=:5NYsGmi7vmQhfvTnsyHIcbC37GW7hEA74bC1devbP+o=:",
+      "content_type": "application/json",
+      "method": "GET",
+      "name": "method",
+      "signature": "woodpecker-ci-extensions=:Vv1FmGqFw2zPwPETITlO5qshfuem/uTl9ZjPvAD0uyc9SQoHnJjxDPkTDo5vEL+2GyzWQdKgLdSfLevr2ns1Bg==:",
+      "signature_input": "woodpecker-ci-extensions=(\"@request-target\" \"content-digest\");created=1795524825;alg=\"ed25519\"",
+      "target": "/ciconfig"
+    }
+  ],
+  "signature": "woodpecker-ci-extensions=:HqFwqvCwEwjeOHpz9Q5ntlBgRLu0XUr7BT6zrG7pYU105ketaySs7z59pEvamNrXzwPTMtgqOqfwlBTAmgdnCQ==:",
+  "signature_input": "woodpecker-ci-extensions=(\"@request-target\" \"content-digest\");created=1795524825;alg=\"ed25519\"",
+  "source": "Woodpecker v3.18.0 utils/http.go client profile / github.com/yaronf/httpsign v0.5.2; captured loopback HTTP",
+  "target": "/ciconfig"
+}

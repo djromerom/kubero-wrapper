@@ -1,0 +1,17 @@
+# Build context: backend/. This image is for isolated tests, not production.
+ARG RUST_TEST_BASE=rust:1-bookworm
+FROM ${RUST_TEST_BASE} AS test
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src src
+COPY migrations migrations
+COPY tests tests
+RUN rm -f /app/.env && cargo test --locked && cargo build --locked
+RUN strip /app/target/debug/kubero-wrapper
+
+# Match production runtime dependencies without exporting the Rust toolchain/cache.
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
+COPY --from=test /app/target/debug/kubero-wrapper /usr/local/bin/kubero-wrapper
+WORKDIR /app
+CMD ["kubero-wrapper"]

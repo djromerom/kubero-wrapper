@@ -1,0 +1,42 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: atlas-canary-storage
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - persistentvolumeclaims
+        scope: Namespaced
+  matchConditions:
+    - name: exact-canary-namespace
+      expression: request.namespace == 'woodpecker-students-canary'
+  validations:
+    - message: creator
+      expression: request.operation != 'CREATE' || request.userInfo.username == 'system:serviceaccount:woodpecker:atlas-canary-agent'
+    - message: local-path-rwo-filesystem
+      expression: has(object.spec.storageClassName) && object.spec.storageClassName == 'local-path' && size(object.spec.accessModes) == 1 && object.spec.accessModes[0] == 'ReadWriteOnce' && (!has(object.spec.volumeMode) || object.spec.volumeMode == 'Filesystem')
+    - message: no-prebinding-or-import
+      expression: (request.operation != 'CREATE' || !has(object.spec.volumeName) || object.spec.volumeName == '') && !has(object.spec.selector) && !has(object.spec.dataSource) && !has(object.spec.dataSourceRef)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-canary-storage
+spec:
+  policyName: atlas-canary-storage
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-students-canary
+  validationActions:
+    - Deny

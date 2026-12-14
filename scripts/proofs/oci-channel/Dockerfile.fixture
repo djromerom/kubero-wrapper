@@ -1,0 +1,3 @@
+# Offline export probe only: no RUN, no base image download, no deployment.
+FROM scratch
+COPY index.html /index.html

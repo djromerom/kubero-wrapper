@@ -141,3 +141,68 @@ en el entorno del usuario y no hubo commits. Los flags activos de pruebas sólo
 existieron en procesos hijos con mocks loopback dentro de la red aislada.
 La guía [ci-first-run.md](ci-first-run.md) separa preparación offline, revisión de
 cola, activación futura autorizada y criterios de aceptación sin despliegue CD.
+
+## Extensión independiente Rust — 2026-11-23
+
+Se añadió `services/atlas-ci-config`, con binario, lockfile, Dockerfile y pruebas
+propios, dentro de este repositorio. No se modificó el backend ni se duplicaron
+permisos GitHub, estados, propiedad o decisiones de autorización. La extensión
+consume el contrato v2 y compara la identidad de la petición firmada.
+
+Se corrigió una incompatibilidad documental demostrada: el cliente real de
+Woodpecker v3.18.0 usa RFC 9421/Ed25519 (`httpsign v0.5.2`), no el formato
+draft-cavage citado anteriormente. La clave se monta por configuración confiable;
+no se obtiene desde la petición. Un vector generado con la biblioteca upstream
+comprueba interoperabilidad independientemente de los tests que firman con Rust.
+
+Validación: 13 pruebas Rust aprobadas en contenedor sin red externa; YAML final
+aprobado por `woodpecker-cli v3.18.0 lint --strict`; Dockerfile y preflight de su
+runtime independiente aprobados con usuario 65532, sin capacidades y filesystem
+de sólo lectura. No se ejecutaron builds de proyectos ni pipelines reales.
+
+El último paso administrado rechaza publicación con código 78 hasta integrar el
+publicador protegido. Compose no se sustituye silenciosamente por Dockerfile:
+su política multi-servicio queda pendiente. Siguen desactivados CI y modo
+exclusivo; no se modificaron K3s, Helm, Registry ni la configuración Woodpecker.
+Los detalles y límites están en [el plan por fases](atlas-ci-config-plan.md).
+
+## Compatibilidad exacta de HTTP Signatures — 2026-11-24
+
+Se volvió a contrastar el código oficial de Woodpecker **v3.18.0** y su dependencia
+fijada `httpsign v0.5.2`: usa RFC 9421 con `@request-target`, `content-digest`,
+`created`, `alg="ed25519"` y etiqueta `woodpecker-ci-extensions`. El verificador
+existente coincide; no se requirió modificarlo ni cambiar el contrato v2/backend.
+
+El generador de fixtures ahora captura HTTP emitido por el cliente upstream
+completo, con digest automático y encoder JSON equivalente al de Woodpecker.
+Se añadieron pruebas de bytes exactos/Unicode, método/query, clave/expiración y
+rechazo de una firma Ed25519 criptográficamente válida en formato Cavage.
+Resultado offline: **15 aprobadas, 0 fallidas, 0 ignoradas**; formato Rust aprobado.
+Las fuentes, formato, comandos y límites están en
+[atlas-ci-config-signatures.md](atlas-ci-config-signatures.md).
+
+Sin infraestructura real, commits ni despliegues. Se conservan publicación
+protegida pendiente, CI desactivado y modo exclusivo deshabilitado.
+
+## Viabilidad del canal OCI — 2026-11-24
+
+Se revisaron compiler, agente, runtime, modelos/API y backend Kubernetes de
+Woodpecker v3.18.0. La opción mínima reutiliza PVC por workflow, recolector
+administrado posterior al builder y copia privada en el futuro receptor. La
+identidad se contrasta mediante TokenReview/UID del pod, UUID de paso, workflow,
+pipeline y autorización v2; no mediante metadata del repositorio.
+
+Se añadieron únicamente documentación y un arnés offline en
+`scripts/proofs/oci-channel`: **17 pruebas Linux aprobadas, sin ignoradas**, más
+exportación OCI real `FROM scratch + COPY`, linux/arm64, con BuildKit local v0.34.0
+y validación del tar/digests/config. Sin RUN ARM64, push o infraestructura real.
+El control plane está simulado y no prueba aislamiento del clúster. Se verificó
+con un proceso de UID distinto que modificar el workspace no permite leer o
+sobrescribir la copia privada.
+
+La [evaluación completa](ci-oci-channel-feasibility.md) documenta alternativas,
+reproducción y bloqueos: exclusividad del PVC, cuentas y tokens por paso, política
+central, sandbox BuildKit y permisos del receptor. El backend Kubernetes no hace
+efectivo `:ro` por sí solo y elimina el PVC al terminar el workflow. No se creó
+almacenamiento adicional ni se implementó el publicador; la plantilla mantiene
+el bloqueo final. Sin cambios al backend, CI, K3s, Helm o Registry; sin commits.

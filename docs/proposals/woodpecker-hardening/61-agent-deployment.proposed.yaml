@@ -1,0 +1,89 @@
+# Proposal only. Replica count deliberately zero. No existing agent selector is reused.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlas-canary-agent
+  namespace: woodpecker
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-canary-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-canary-agent
+    spec:
+      serviceAccountName: atlas-canary-agent
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          # Replace dummy digest with reviewed v3.18.0 ARM64/index digest before scaling.
+          image: docker.io/woodpeckerci/woodpecker-agent:v3.18.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: atlas-canary-agent-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          ports:
+            - name: health
+              containerPort: 3000
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+          volumeMounts:
+            - name: credentials
+              mountPath: /run/woodpecker-agent
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/woodpecker
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: credentials
+          secret:
+            secretName: atlas-canary-agent-credentials
+            defaultMode: 288 # 0440, readable by fsGroup; no secret data in repository.
+            items:
+              - key: agent-secret
+                path: agent-secret
+        - name: state
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

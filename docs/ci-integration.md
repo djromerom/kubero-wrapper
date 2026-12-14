@@ -8,6 +8,11 @@ No instala ni modifica Helm, Kubernetes, Woodpecker o el Registry. No despliega
 aplicaciones, Ingress o recursos Kubero. No implementa Pigsty.
 
 La Configuration Extension y el publicador protegido se implementan por separado.
+La extensión Rust vive en `services/atlas-ci-config`, como servicio/contenedor
+independiente del backend dentro de este repositorio. Su [plan por fases](atlas-ci-config-plan.md)
+y [guía técnica](../services/atlas-ci-config/README.md) describen el estado actual.
+La plantilla todavía bloquea la publicación; no habilitar CI ni modo exclusivo
+hasta validar el publicador y el aislamiento externos.
 La conexión real y el criterio de aceptación **no están verificados**. Los mocks
 demuestran el contrato del wrapper, no el funcionamiento del clúster.
 
@@ -277,9 +282,15 @@ No utilizar el campo histórico `approved` para iniciar despliegues.
 
 El receptor de la extensión debe implementar el protocolo de firmas de
 [extensiones Woodpecker 3.18](https://woodpecker-ci.org/docs/3.18/usage/extensions),
-HTTP Signatures (draft-cavage), con claves **Ed25519**. Infraestructura obtiene y
-fija la clave desde `GET <WOODPECKER_URL>/api/signature/public-key` por un canal
-confiable y verifica con una biblioteca compatible (p. ej. `httpsign`), incluyendo
+El [cliente real de v3.18.0](https://github.com/woodpecker-ci/woodpecker/blob/v3.18.0/server/services/utils/http.go)
+usa **RFC 9421** mediante `httpsign v0.5.2`, con claves **Ed25519**, etiqueta
+`woodpecker-ci-extensions`, componentes `@request-target` y `content-digest`,
+parámetros `created` y `alg="ed25519"`. Usa `Signature-Input`, `Signature` y
+`Content-Digest` SHA-256. La referencia a draft-cavage de la documentación upstream
+no describe este formato; el código versionado y el vector del firmante son la
+referencia de compatibilidad. Infraestructura obtiene y
+fija la clave SPKI PEM desde `GET <WOODPECKER_URL>/api/signature/public-key` por un canal
+confiable y verifica con una implementación compatible, incluyendo
 cuerpo/digest y frescura. No obtener una clave desde una URL enviada por el
 solicitante ni reemplazar la firma por el Bearer interno de Atlas. Rechazar replays
 que pretendan autorizar otra identidad. Para direcciones internas, infraestructura

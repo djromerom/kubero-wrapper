@@ -1,0 +1,90 @@
+# Ingress isolation only. Egress remains open for DNS and HTTPS to GitHub.
+# All policies select workloads in atlas-wrapper only. The node's systemd
+# Tunnel reaches Traefik, which proxies to the frontend using this pod peer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-inbound
+  namespace: atlas-wrapper
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-to-frontend
+  namespace: atlas-wrapper
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-frontend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-to-backend
+  namespace: atlas-wrapper
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-backend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: atlas-frontend
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-to-postgres
+  namespace: atlas-wrapper
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: atlas-backend
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-to-redis
+  namespace: atlas-wrapper
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-redis
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: atlas-backend
+      ports:
+        - protocol: TCP
+          port: 6379

@@ -1,0 +1,64 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: atlas-canary-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+          - pods/ephemeralcontainers
+        scope: Namespaced
+  matchConditions:
+    - name: exact-canary-namespace
+      expression: request.namespace == 'woodpecker-students-canary'
+  variables:
+    - name: containers
+      expression: "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])"
+  validations:
+    - expression: object.spec.serviceAccountName == 'atlas-ci-runner' && (!has(object.spec.serviceAccount) || object.spec.serviceAccount == 'atlas-ci-runner') && has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken && has(object.spec.enableServiceLinks) && !object.spec.enableServiceLinks
+      message: fixed-identity
+    - expression: request.operation != 'CREATE' || request.userInfo.username == 'system:serviceaccount:woodpecker:atlas-canary-agent'
+      message: creator
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir) || (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName != ''))"
+      message: private-volumes-only
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.projected) && !has(v.secret))"
+      message: no-token
+    - expression: (!has(object.spec.imagePullSecrets) || size(object.spec.imagePullSecrets) == 0) && variables.containers.all(c, (!has(c.envFrom) || size(c.envFrom) == 0) && (!has(c.env) || c.env.all(e, !has(e.valueFrom) || (!has(e.valueFrom.secretKeyRef) && !has(e.valueFrom.configMapKeyRef)))))
+      message: no-secret-references
+    - expression: variables.containers.all(c, c.image == 'registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+      message: managed-images
+    - expression: (!has(object.spec.os) || object.spec.os.name == 'linux') && (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) && (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace)
+      message: linux-no-debug
+    - expression: (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC) && (!has(object.spec.nodeName) || object.spec.nodeName == '') && !has(object.spec.runtimeClassName) && variables.containers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))
+      message: no-host-access
+    - expression: has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot && (!has(object.spec.securityContext.runAsUser) || object.spec.securityContext.runAsUser > 0) && has(object.spec.securityContext.seccompProfile) && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' && (!has(object.spec.securityContext.appArmorProfile) || object.spec.securityContext.appArmorProfile.type == 'RuntimeDefault')
+      message: pod-security
+    - expression: variables.containers.all(c, has(c.securityContext) && (!has(c.securityContext.privileged) || !c.securityContext.privileged) && has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation && has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop && (!has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0) && (!has(c.securityContext.runAsNonRoot) || c.securityContext.runAsNonRoot) && (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser > 0) && (!has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type == 'RuntimeDefault') && (!has(c.securityContext.appArmorProfile) || c.securityContext.appArmorProfile.type == 'RuntimeDefault') && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default'))
+      message: container-security
+    - expression: "!has(object.metadata.annotations) || object.metadata.annotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/'))"
+      message: no-legacy-apparmor
+    - expression: variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == m.name)))
+      message: no-dangling-mounts
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-canary-guard
+spec:
+  policyName: atlas-canary-guard
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-students-canary
+  validationActions:
+    - Deny

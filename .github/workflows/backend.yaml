@@ -1,0 +1,70 @@
+name: Atlas - Backend
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Rust - pruebas y compilación
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CARGO_TERM_COLOR: always
+      ATLAS_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/atlas_test_backend
+      ATLAS_TEST_REDIS_URL: redis://127.0.0.1:6379
+      ATLAS_TEST_CLIENT: '1'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: atlas_test_backend
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d atlas_test_backend"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Preparar Rust estable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Ejecutar pruebas unitarias
+        run: cargo test --locked
+      - name: Preparar Node para el cliente TypeScript
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Instalar dependencias del cliente
+        working-directory: frontend
+        run: npm ci
+      - name: Probar HTTP, PostgreSQL y cliente API reales
+        run: cargo test --locked --test http_integration -- --ignored --nocapture
+      - name: Compilar el backend
+        run: cargo build --locked

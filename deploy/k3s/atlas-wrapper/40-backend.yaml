@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: atlas-wrapper
+spec:
+  selector:
+    app.kubernetes.io/name: atlas-backend
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: atlas-wrapper
+spec:
+  replicas: 1
+  # No simultaneous backends during migration/startup; short downtime is accepted.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-backend
+    spec:
+      serviceAccountName: atlas-wrapper
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          image: REPLACE_NAS_REGISTRY/atlas/backend:REPLACE_BACKEND_TAG
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: atlas-backend
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: atlas-backend, key: DATABASE_URL}
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef: {name: atlas-backend, key: REDIS_URL}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: atlas-backend, key: JWT_SECRET}
+            - name: GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: atlas-github, key: GITHUB_CLIENT_SECRET, optional: true}
+            - name: KUBERO_USERNAME
+              valueFrom:
+                secretKeyRef: {name: atlas-kubero, key: KUBERO_USERNAME, optional: true}
+            - name: KUBERO_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: atlas-kubero, key: KUBERO_PASSWORD, optional: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          startupProbe:
+            httpGet: {path: /api/live, port: http}
+            timeoutSeconds: 3
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /api/ready, port: http}
+            timeoutSeconds: 3
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /api/live, port: http}
+            timeoutSeconds: 3
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -1,0 +1,36 @@
+# Woodpecker workflow, NOT a Kubernetes manifest. Only in the controlled canary repo.
+when:
+  - event: manual
+labels:
+  atlas-canary: native-v1
+  platform: linux/arm64
+  backend: kubernetes
+skip_clone: true
+steps:
+  - name: routing-smoke
+    image: registry.invalid/atlas/routing-probe@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    privileged: false
+    backend_options:
+      kubernetes:
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+    commands:
+      - 'test "$$(uname -m)" = aarch64'
+      - 'test "$$(id -u)" -ne 0'
+      - 'test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token'
+      - 'echo atlas-canary-routing-ok'

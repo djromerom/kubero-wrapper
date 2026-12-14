@@ -1,0 +1,112 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: identity-defaulted
+  namespace: woodpecker-students-canary
+spec:
+  serviceAccountName: default
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: build
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+        - name: kube-api-access-test
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
+  volumes:
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: canary-workflow
+    - name: kube-api-access-test
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3607
+          - configMap:
+              name: kube-root-ca.crt
+  restartPolicy: Never
+  serviceAccount: default
+  initContainers:
+    - name: init
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+        - name: kube-api-access-test
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
+  ephemeralContainers:
+    - name: debug
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+        - name: kube-api-access-test
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
+  enableServiceLinks: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: atlas-ci-test
+  namespace: woodpecker
+spec:
+  serviceAccountName: atlas-ci-runner
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: build
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+        privileged: true
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+  volumes:
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: canary-workflow
+  restartPolicy: Never

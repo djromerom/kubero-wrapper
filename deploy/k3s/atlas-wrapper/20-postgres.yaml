@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atlas-postgres-init
+  namespace: atlas-wrapper
+data:
+  10-atlas.sh: |
+    # Executed only when PGDATA is empty. Password stays out of SQL arguments.
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
+    \getenv app_password ATLAS_DB_PASSWORD
+    CREATE ROLE atlas LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
+    CREATE DATABASE kubero_wrapper OWNER atlas;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: atlas-wrapper
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: atlas-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: atlas-wrapper
+spec:
+  serviceName: postgres
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-postgres
+    spec:
+      serviceAccountName: atlas-wrapper
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_DB
+              value: postgres
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: atlas-postgres
+                  key: admin-password
+            - name: ATLAS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: atlas-postgres
+                  key: app-password
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            exec:
+              command: [sh, -ec, "pg_isready -h 127.0.0.1 -U atlas -d kubero_wrapper"]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [sh, -ec, "PGPASSWORD=\"$ATLAS_DB_PASSWORD\" psql -h 127.0.0.1 -U atlas -d kubero_wrapper -v ON_ERROR_STOP=1 -tAc 'SELECT 1' | grep -qx 1"]
+            timeoutSeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: [sh, -ec, "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+            timeoutSeconds: 3
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: atlas-postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 10Gi

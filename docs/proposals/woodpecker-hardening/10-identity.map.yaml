@@ -1,0 +1,47 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: atlas-canary-identity
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+        resources:
+          - pods
+        scope: Namespaced
+  matchConditions:
+    - name: exact-canary-namespace
+      expression: request.namespace == 'woodpecker-students-canary'
+  variables:
+    - name: tokenVolumes
+      expression: "has(object.spec.volumes) ? object.spec.volumes.filter(v, has(v.projected) && v.projected.sources.exists(s, has(s.serviceAccountToken))).map(v, v.name) : []"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |-
+          [
+            JSONPatch{op: 'add', path: '/spec/serviceAccountName', value: 'atlas-ci-runner'},
+            JSONPatch{op: 'add', path: '/spec/serviceAccount', value: 'atlas-ci-runner'},
+            JSONPatch{op: 'add', path: '/spec/automountServiceAccountToken', value: false},
+            JSONPatch{op: 'add', path: '/spec/enableServiceLinks', value: false}
+          ] + (has(object.spec.containers) ? object.spec.containers.transformList(i, c, has(c.volumeMounts), JSONPatch{op: 'add', path: '/spec/containers/' + string(i) + '/volumeMounts', value: c.volumeMounts.filter(m, !(m.name in variables.tokenVolumes))}) : []) + (has(object.spec.initContainers) ? object.spec.initContainers.transformList(i, c, has(c.volumeMounts), JSONPatch{op: 'add', path: '/spec/initContainers/' + string(i) + '/volumeMounts', value: c.volumeMounts.filter(m, !(m.name in variables.tokenVolumes))}) : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.transformList(i, c, has(c.volumeMounts), JSONPatch{op: 'add', path: '/spec/ephemeralContainers/' + string(i) + '/volumeMounts', value: c.volumeMounts.filter(m, !(m.name in variables.tokenVolumes))}) : []) +
+          (has(object.spec.volumes) ? [JSONPatch{op: 'add', path: '/spec/volumes', value: object.spec.volumes.filter(v, !(v.name in variables.tokenVolumes))}] : [])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: atlas-canary-identity
+spec:
+  policyName: atlas-canary-identity
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: woodpecker-students-canary

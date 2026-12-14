@@ -13,6 +13,7 @@ sigue siendo una opción visual deshabilitada.
 
 - [Contrato, variables y guía de conexión](docs/ci-integration.md).
 - [Primera prueba real: preparación offline y comandos de habilitación](docs/ci-first-run.md).
+- [atlas-ci-config: extensión Rust independiente, fases y límites](docs/atlas-ci-config-plan.md).
 - [Auditoría de dependencias y retirada del laboratorio](docs/ci-audit.md).
 - [Flujo del proyecto](docs/project-flow.md).
 

@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: identity-defaulted
+  namespace: woodpecker-students-canary
+spec:
+  serviceAccountName: atlas-ci-runner
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: build
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+  volumes:
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: canary-workflow
+  restartPolicy: Never
+  serviceAccount: atlas-ci-runner
+  initContainers:
+    - name: init
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+  ephemeralContainers:
+    - name: debug
+      image: registry.invalid/atlas/managed-canary@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      command:
+        - /bin/true
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: workspace
+          mountPath: /atlas
+  automountServiceAccountToken: false
+  enableServiceLinks: false

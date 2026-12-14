@@ -1,0 +1,37 @@
+# Strategic merge against the installed backend. Preserve image, env, probes and /tmp.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: atlas-wrapper
+spec:
+  template:
+    spec:
+      serviceAccountName: atlas-cd-observer
+      automountServiceAccountToken: false
+      containers:
+        - name: backend
+          volumeMounts:
+            - name: cd-observer-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: cd-observer-api
+          projected:
+            defaultMode: 288  # 0440; backend fsGroup is 10001
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+                  # Omit audience to request the API server's configured audience.
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace

@@ -22,7 +22,9 @@ export default function RuntimeLogs({ id }: { id: string }) {
           setError('');
         }
       } catch (cause) {
-        if (active) setError((cause as Error).message);
+        if (active) setError((cause as { status?: number }).status === 503
+          ? 'Atlas todavía no tiene habilitados los logs de aplicación.'
+          : (cause as Error).message);
       } finally {
         busy = false;
         if (active) setLoading(false);
@@ -36,8 +38,8 @@ export default function RuntimeLogs({ id }: { id: string }) {
     };
   }, [id, open]);
   return (
-    <details className="my-6 rounded-xl border border-atlas-mist p-5" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-semibold">Logs de aplicación y servicios</summary>
+    <details className="rounded-xl border border-atlas-mist p-5" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-semibold">Logs de aplicación</summary>
       <p className="mt-3 text-xs text-atlas-muted">
         Últimas 100 líneas por contenedor. Se actualizan cada 10 segundos mientras este panel está
         abierto.{loading && ' Actualizando…'}

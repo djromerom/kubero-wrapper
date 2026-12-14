@@ -1,12 +1,9 @@
-import type { RefObject } from 'react';
 import { Outlet } from 'react-router-dom';
 
-export default function Content({ contentRef }: { contentRef: RefObject<HTMLDivElement | null> }) {
+export default function Content() {
   return (
-    <div ref={contentRef} className="relative z-0 min-w-0">
-      <main id="main-content" className="mx-auto max-w-7xl p-6 lg:p-10">
-        <Outlet />
-      </main>
-    </div>
+    <main id="main-content" className="relative z-0 min-w-0 py-6 lg:py-10">
+      <Outlet />
+    </main>
   );
 }

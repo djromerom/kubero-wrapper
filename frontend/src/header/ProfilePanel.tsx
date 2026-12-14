@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { api, type User } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, type GithubStatus, type User } from '../api';
 import GithubButton from '../shared/GithubButton';
 import {
+  IconBrandGithub,
   IconFileText,
   IconLogout,
   IconUser,
@@ -11,33 +12,39 @@ import { useAuth } from '../login/AuthContext';
 
 export default function ProfilePanel({
   user,
+  githubStatus,
+  onGithubStatusChange,
   onClose,
 }: {
   user: User | null;
+  githubStatus: GithubStatus | null;
+  onGithubStatusChange: (status: GithubStatus) => void;
   onClose: () => void;
 }) {
   const { logout } = useAuth();
   const navigate = useNavigate();
-  const [linked, setLinked] = useState<boolean | null>(null);
-  const [githubLogin, setGithubLogin] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [disconnectError, setDisconnectError] = useState('');
+  const disconnectDialog = useRef<HTMLDialogElement>(null);
+  const cancelDisconnect = useRef<HTMLButtonElement>(null);
+  const linked = githubStatus?.linked === true;
 
   useEffect(() => {
     window.localStorage.setItem('atlas.appearance', 'light');
   }, []);
 
   useEffect(() => {
-    setLoading(true);
+    let active = true;
     api
       .githubStatus()
       .then((status) => {
-        setLinked(status.linked);
-        setGithubLogin(status.login || '');
+        if (active) onGithubStatusChange(status);
       })
-      .catch((cause) => setError((cause as Error).message))
-      .finally(() => setLoading(false));
-  }, []);
+      .catch((cause) => { if (active) setError((cause as Error).message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [onGithubStatusChange]);
 
   async function connectGithub() {
     setError('');
@@ -51,16 +58,22 @@ export default function ProfilePanel({
     }
   }
 
+  function confirmDisconnect() {
+    setDisconnectError('');
+    disconnectDialog.current?.showModal();
+    cancelDisconnect.current?.focus();
+  }
+
   async function disconnectGithub() {
-    if (!window.confirm('¿Quieres desvincular tu cuenta de GitHub de Atlas?')) return;
-    setError('');
+    if (loading) return;
+    setDisconnectError('');
     setLoading(true);
     try {
       await api.githubDisconnect();
-      setLinked(false);
-      setGithubLogin('');
+      onGithubStatusChange({ linked: false });
+      disconnectDialog.current?.close();
     } catch (cause) {
-      setError((cause as Error).message);
+      setDisconnectError((cause as Error).message);
     } finally {
       setLoading(false);
     }
@@ -88,7 +101,7 @@ export default function ProfilePanel({
       </div>
       <div className="grid w-full grid-cols-3 gap-2">
         <div className="min-w-0 col-span-2">
-          <GithubButton linked={linked === true} login={githubLogin} disabled={loading || linked === null} onClick={linked ? disconnectGithub : connectGithub} />
+          <GithubButton linked={linked} login={githubStatus?.login ?? ''} disabled={loading || githubStatus === null} onClick={linked ? confirmDisconnect : connectGithub} />
         </div>
         <Link to="/docs" onClick={onClose} className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-atlas-red p-2 text-xs font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-atlas-red">
           <IconFileText size={18} stroke={1.8} aria-hidden="true" className="shrink-0" />
@@ -100,6 +113,35 @@ export default function ProfilePanel({
           {error}
         </p>
       )}
+      <dialog
+        ref={disconnectDialog}
+        aria-labelledby="disconnect-github-title"
+        aria-describedby="disconnect-github-description"
+        onCancel={(event) => { if (loading) event.preventDefault(); }}
+        onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
+        className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-6 shadow-2xl backdrop:bg-black/45"
+      >
+        <span className="mb-4 inline-flex rounded-full bg-red-50 p-2.5 text-atlas-red">
+          <IconBrandGithub size={24} aria-hidden="true" />
+        </span>
+        <h2 id="disconnect-github-title" className="text-3xl">Desvincular GitHub</h2>
+        <p id="disconnect-github-description" className="mt-2 text-sm text-atlas-muted">
+          Tendrás que vincular tu cuenta de nuevo para registrar repositorios en Atlas.
+        </p>
+        {disconnectError && (
+          <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-atlas-red">{disconnectError}</p>
+        )}
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
+          <button ref={cancelDisconnect} type="button" disabled={loading} onClick={() => disconnectDialog.current?.close()}
+            className="rounded-full border border-atlas-mist px-4 py-2 text-sm hover:bg-atlas-mist">
+            Cancelar
+          </button>
+          <button type="button" disabled={loading} onClick={() => void disconnectGithub()}
+            className="rounded-full bg-atlas-red px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-ink disabled:opacity-50">
+            {loading ? 'Desvinculando…' : 'Desvincular'}
+          </button>
+        </div>
+      </dialog>
       {/*<div className="mt-5 grid w-full grid-cols-3 gap-1" role="group" aria-label="Apariencia">
         <button type="button" aria-pressed="true" className="flex flex-col items-center gap-1 rounded-lg border border-atlas-ink bg-atlas-ink px-1 py-2 text-[11px] font-medium text-white">
           <IconSunHigh size={20} stroke={2} aria-hidden="true" />

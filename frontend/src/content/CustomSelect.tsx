@@ -109,7 +109,7 @@ export default function CustomSelect({
 
   return (
     <div ref={rootRef} className={`${fieldClassName} ${className}`}>
-      <span id={`${id}-label`} className={fieldLabelClassName}>
+      <span id={`${id}-label`} className={`${fieldLabelClassName}${disabled ? ' bg-[linear-gradient(white_50%,var(--color-atlas-control-disabled)_50%)]' : ''}`}>
         {label}
       </span>
       <button ref={triggerRef} type="button" role="combobox" aria-labelledby={`${id}-label`} aria-haspopup="listbox" aria-controls={`${id}-options`} aria-expanded={open} aria-activedescendant={open ? `${id}-option-${activeIndex}` : undefined} disabled={disabled} className={`${selectControlClassName} items-center justify-between gap-3 text-left`} onClick={() => (open ? setOpen(false) : show())} onKeyDown={handleTriggerKeyDown}>

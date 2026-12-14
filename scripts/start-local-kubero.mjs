@@ -5,6 +5,7 @@ import { installBuilder } from './install-kubero-builder.mjs';
 import { getClusterSettings } from './cluster-settings.mjs';
 import { connectK3s } from './setup-k3s.mjs';
 import { startK3d } from './start-k3d.mjs';
+import { waitForClusterRead } from './cluster-readiness.mjs';
 
 export async function startLocal({ build = false, buildBackend = false, withoutWorker = false } = {}) {
   build ||= buildBackend;
@@ -24,10 +25,11 @@ export async function startLocal({ build = false, buildBackend = false, withoutW
     k = kube(settings.Context);
     process.env.ATLAS_DOCKER_NETWORK = 'kind';
   }
+  await waitForClusterRead(() => k(['get', '--raw=/readyz', '--request-timeout=5s']));
   await k(['wait', '--for=condition=Ready', 'node', '--all', '--timeout=120s']);
-  await k(['get', 'crd', 'kuberoapps.application.kubero.dev']);
+  await waitForClusterRead(() => k(['get', 'crd', 'kuberoapps.application.kubero.dev', '--request-timeout=5s']));
   if (settings.Delivery === 'k3d') await k(['rollout', 'status', 'deployment/traefik', '-n', 'kube-system', '--timeout=120s']);
-  const operator = await k.json(['get', 'deployment', 'kubero-operator-controller-manager', '-n', 'kubero-operator-system']);
+  const operator = await waitForClusterRead(() => k.json(['get', 'deployment', 'kubero-operator-controller-manager', '-n', 'kubero-operator-system', '--request-timeout=5s']));
   if (operator.spec.template.metadata.annotations?.['atlas.dev/build-contract'] !== '2') await installBuilder(settings.Context, settings);
   await k(['rollout', 'status', 'deployment/kubero-operator-controller-manager', '-n', 'kubero-operator-system', '--timeout=180s']);
   await k(['rollout', 'status', 'deployment/kubero', '-n', 'kubero', '--timeout=300s']);

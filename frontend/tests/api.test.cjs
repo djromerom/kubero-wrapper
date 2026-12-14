@@ -15,6 +15,7 @@ require.extensions['.ts'] = (module, filename) => {
 };
 
 const { api } = require('../src/api.ts');
+const { appUrl, developerStage, developerStages, projectStage } = require('../src/content/projectStages.ts');
 
 after(() => {
   require.extensions['.ts'] = originalLoader;
@@ -31,6 +32,33 @@ function backend(response, status = 200) {
   };
   return calls;
 }
+
+test('availability requires CD confirmation and a valid HTTPS URL', () => {
+  const project = { ci_managed: true, status: 'pending', domain: null, ci: { id: 'run', status: 'published' } };
+  const deployment = { ci_run_id: 'run', status: 'available' };
+  assert.equal(projectStage(project), 'publishing');
+  assert.equal(projectStage(project, { domain: 'https://atlas.example', deployment: { ...deployment, status: 'verifying' } }), 'verifying');
+  assert.equal(projectStage(project, { domain: 'http://atlas.example', deployment }), 'attention');
+  assert.equal(projectStage(project, { domain: 'atlas.example', deployment }), 'available');
+});
+
+test('a failed update surfaces attention and retains the last verified URL', () => {
+  const project = { ci_managed: true, status: 'pending', domain: 'atlas.example', ci: { id: 'new', status: 'failed' } };
+  const previous = { deployment: { ci_run_id: 'old', status: 'available' }, domain: 'atlas.example' };
+  assert.equal(projectStage(project, previous), 'attention');
+  assert.equal(appUrl(project, previous).href, 'https://atlas.example/');
+  assert.equal(appUrl({ ...project, deletion_requested_at: '2026-12-11' }, previous), null);
+});
+
+test('developer groups publication and HTTPS verification under deploying', () => {
+  const project = { ci_managed: true, status: 'pending', domain: null, ci: { id: 'run', status: 'published' } };
+  const verifying = { deployment: { ci_run_id: 'run', status: 'verifying' } };
+  assert.equal(developerStage(project), 'deploying');
+  assert.equal(developerStage(project, verifying), 'deploying');
+  assert.equal(projectStage(project), 'publishing');
+  assert.equal(projectStage(project, verifying), 'verifying');
+  assert.deepEqual(developerStages.map(({ id }) => id), ['queued', 'building', 'deploying', 'available', 'attention']);
+});
 
 test('project lists and details use the authenticated backend', async () => {
   const projects = [{ id: 'project-1', name: 'Proyecto', status: 'pending' }];
@@ -69,6 +97,20 @@ test('CI retries use the CI endpoint', async () => {
   await api.retryCi('project-1');
   assert.equal(calls[0].url, '/api/projects/project-1/ci/retry');
   assert.equal(calls[0].options.method, 'POST');
+});
+
+test('CD retry accepts a bodyless 202 and reports backend rejections', async () => {
+  const calls = [];
+  global.localStorage = { getItem: () => 'test-token' };
+  global.fetch = async (url, options) => {
+    calls.push([url, options.method]);
+    return new Response(null, { status: 202 });
+  };
+  assert.equal(await api.retryDeployment('project-1'), undefined);
+  assert.deepEqual(calls, [['/api/projects/project-1/deployment/retry', 'POST']]);
+
+  backend({ error: 'CD no está autorizado para este proyecto.' }, 409);
+  await assert.rejects(api.retryDeployment('project-1'), /CD no está autorizado/);
 });
 
 test('deletion accepts the queue response without reporting completion', async () => {

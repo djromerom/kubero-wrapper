@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './login/AuthContext';
 import LoginPage from './login/LoginPage';
 import RegisterPage from './login/RegisterPage';
+import LandingPage from './LandingPage';
 
 import DashboardPage from './content/DashboardPage';
 import ProjectDetailPage from './content/ProjectDetailPage';
@@ -35,10 +36,11 @@ export default function App() {
       <AuthProvider>
         <ToastProvider>
           <Routes>
+            <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
-            <Route path="/" element={protectedLayout}>
-              <Route index element={<DashboardPage />} />
+            <Route element={protectedLayout}>
+              <Route path="projects" element={<DashboardPage />} />
               <Route path="docs" element={<DocumentationPage />} />
               <Route path="documentacion" element={<Navigate to="/docs" replace />} />
               <Route path="como-desplegar" element={<Navigate to="/docs" replace />} />

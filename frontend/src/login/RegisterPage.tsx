@@ -20,7 +20,7 @@ export default function RegisterPage() {
     try {
       const res = await api.register({ name, email, password });
       login(res.token, res.user);
-      navigate('/');
+      navigate('/projects');
     } catch (err) {
       setError((err as Error).message);
     }

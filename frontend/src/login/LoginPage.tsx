@@ -1,6 +1,5 @@
 import { fieldClassName, fieldLabelClassName, controlClassName } from '../shared/formStyles';
 import AuthLayout from './AuthLayout';
-import GoogleButton from './GoogleButton';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -32,7 +31,7 @@ export default function LoginPage() {
     try {
       const response = await api.login({ email, password });
       login(response.token, response.user);
-      navigate(response.user.role === 'admin' ? '/admin' : '/', { replace: true });
+      navigate(response.user.role === 'admin' ? '/admin' : '/projects', { replace: true });
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -41,7 +40,20 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      className="grid min-h-dvh grid-rows-[1fr_auto_1fr] justify-items-center bg-atlas-mist"
+      cardClassName="row-start-2 rounded-2xl"
+      belowCard={
+        <div className="row-start-3 w-full max-w-sm text-center" aria-live="polite" aria-atomic="true">
+          {error && (
+            <p key={error} className="animate-message-fade px-2 pt-2 text-sm leading-5 wrap-anywhere text-atlas-red motion-reduce:animate-none">
+              {error}
+            </p>
+          )}
+          {loading && <span className="sr-only">Comprobando tus credenciales…</span>}
+        </div>
+      }
+    >
       <h1 className="mb-8 text-left text-2xl font-semibold tracking-tight">Bienvenido/a a Atlas</h1>
       <form onSubmit={submitLocal} noValidate aria-busy={loading} className="space-y-6">
         <label className={fieldClassName}>
@@ -52,18 +64,10 @@ export default function LoginPage() {
           <span className={fieldLabelClassName}>Contraseña</span>
           <input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className={controlClassName} />
         </label>
-        <div className="flex items-center py-3 text-sm leading-5" aria-live="polite" aria-atomic="true">
-          {(error || loading) && (
-            <p key={error || 'loading'} className={`animate-message-fade motion-reduce:animate-none ${error ? 'text-atlas-red' : 'text-atlas-muted'}`}>
-              {error || 'Comprobando tus credenciales…'}
-            </p>
-          )}
-        </div>
         <button disabled={loading} className="w-full rounded-lg bg-atlas-red px-4 py-3 font-medium text-white hover:bg-atlas-ink disabled:opacity-50">
           {loading ? 'Iniciando…' : 'Iniciar sesión'}
         </button>
       </form>
-      <GoogleButton />
       <Link to="/register" className="mt-5 block text-center text-sm font-medium text-atlas-red hover:underline">
         Crear cuenta
       </Link>

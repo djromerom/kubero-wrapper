@@ -4,7 +4,7 @@ function getToken(): string | null {
   return localStorage.getItem('token');
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, response: 'json' | 'empty' = 'json'): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -17,7 +17,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw Object.assign(new Error(err.error || 'Request failed'), { status: res.status });
   }
-  if (res.status === 204) return undefined as T;
+  if (response === 'empty' || res.status === 204) return undefined as T;
   return res.json();
 }
 
@@ -37,6 +37,7 @@ export type CorrectionField = 'name' | 'repo_url' | 'branch' | 'purpose' | 'requ
 export type ProjectCorrections = Partial<Record<CorrectionField, string>>;
 
 export interface Project {
+  storage_bytes?: number | null;
   ci_managed?: boolean;
   ci?: CiRun | null;
   deletion_requested_at?: string | null;
@@ -140,6 +141,17 @@ export interface DeploymentStatus {
   slug: string;
   domain: string | null;
   cluster_configured: boolean;
+  cd_enabled?: boolean;
+  deployment?: {
+    status: string;
+    attempt: number;
+    ci_run_id?: string | null;
+    commit_sha?: string | null;
+    image_reference?: string | null;
+    image_digest?: string | null;
+    message?: string | null;
+    updated_at: string;
+  } | null;
   kubero_status: {
     name: string;
     namespace: string;
@@ -159,6 +171,25 @@ export interface DeploymentStatus {
     ingress: any;
   } | null;
   events: K8sEvent[];
+  message?: string;
+}
+
+export interface ClusterStatus {
+  name: string;
+  observed_at: string;
+  nodes: {
+    name: string;
+    role: string;
+    architecture: string;
+    ready: boolean;
+    cpu_percent?: number | null;
+    memory_percent?: number | null;
+    storage_percent?: number | null;
+  }[];
+}
+
+export interface ProjectRemoval {
+  deleted: boolean;
   message?: string;
 }
 
@@ -199,7 +230,7 @@ export const api = {
   listCiRuns: (id: string) => request<CiRun[]>(`/projects/${id}/ci/runs`),
   retryCi: (id: string) => request<void>(`/projects/${id}/ci/retry`, { method: 'POST' }),
   retryDeployment: (id: string) =>
-    request<void>(`/projects/${id}/deployment/retry`, { method: 'POST' }),
+    request<void>(`/projects/${encodeURIComponent(id)}/deployment/retry`, { method: 'POST' }, 'empty'),
   health: () => request<{ status: string }>('/health'),
 
   register: (data: { email: string; password: string; name: string }) =>
@@ -208,7 +239,7 @@ export const api = {
   login: (data: { email: string; password: string }) =>
     request<AuthResponse>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
 
-  listProjects: () => request<Project[]>('/projects', { cache: 'no-store' }),
+  listProjects: (signal?: AbortSignal) => request<Project[]>('/projects', { cache: 'no-store', signal }),
 
   getProject: (id: string) => request<Project>(`/projects/${id}`, { cache: 'no-store' }),
 
@@ -240,7 +271,7 @@ export const api = {
   saveConfiguration: (id: string, config: DeploymentConfig) =>
     request<void>(`/projects/${id}/configuration`, { method: 'PUT', body: JSON.stringify(config) }),
 
-  deleteProject: (id: string) => request<{ deleted: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
+  deleteProject: (id: string) => request<ProjectRemoval>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   listBuilds: (projectId: string) =>
     request<Build[]>(`/projects/${projectId}/builds`, { cache: 'no-store' }),
@@ -267,8 +298,11 @@ export const api = {
       `/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`
     ),
 
-  adminListProjects: () => request<Project[]>('/admin/projects', { cache: 'no-store' }),
+  adminListProjects: (signal?: AbortSignal) => request<Project[]>('/admin/projects', { cache: 'no-store', signal }),
+  adminCluster: (signal?: AbortSignal) => request<ClusterStatus>('/admin/cluster', { cache: 'no-store', signal }),
+  adminDeleteProject: (id: string) =>
+    request<ProjectRemoval>(`/admin/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  getDeploymentStatus: (id: string) =>
-    request<DeploymentStatus>(`/projects/${id}/deployment-status`),
+  getDeploymentStatus: (id: string, signal?: AbortSignal) =>
+    request<DeploymentStatus>(`/projects/${encodeURIComponent(id)}/deployment-status`, { cache: 'no-store', signal }),
 };

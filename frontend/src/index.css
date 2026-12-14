@@ -1,5 +1,29 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("/fonts/BarlowCondensed-Medium.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bellota Text";
+  src: url("/fonts/BellotaText-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bellota Text";
+  src: url("/fonts/BellotaText-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
 @theme {
   --color-atlas-ink: #1D1D1B;
   --color-atlas-red: #A00000;
@@ -7,7 +31,10 @@
   --color-atlas-mist: #EBEBEB;
   --color-atlas-paper: #FFFFFF;
   --color-atlas-muted: #62625E;
+  --color-atlas-control-disabled: #f5f5f6;
   --font-sans: "Segoe UI", Arial, sans-serif;
+  --font-title: "Barlow Condensed", "Segoe UI", Arial, sans-serif;
+  --font-subtitle: "Bellota Text", "Segoe UI", Arial, sans-serif;
   --animate-message-fade: message-fade 280ms ease-out both;
   --animate-toast-countdown: toast-countdown 3s linear forwards;
 
@@ -38,6 +65,10 @@
   input::placeholder, textarea::placeholder { color: var(--color-gray-400); }
   :focus-visible { outline: 3px solid #A00000; outline-offset: 4px; }
   h1, h2, h3 { @apply text-balance; }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-title);
+    font-synthesis: none;
+  }
   ::selection { @apply bg-atlas-red text-white; }
 
   @media (prefers-reduced-motion: reduce) {

@@ -1,15 +1,13 @@
-import Sidebar from './sidebar/Sidebar';
-import { useSidebarTransition } from './sidebar/useSidebarTransition';
+import Header from './header/Header';
 import Content from './content/Content';
 
 export default function Layout() {
-  const { compact, collapsed, transitioning, surfaceRef, insideRef, contentRef, toggleSidebar } =
-    useSidebarTransition();
-
   return (
-    <div className={`min-h-screen overflow-x-clip bg-white p-3 md:grid ${compact ? 'md:grid-cols-[64px_minmax(0,1fr)]' : 'md:grid-cols-[264px_minmax(0,1fr)]'}`}>
-      <Sidebar collapsed={collapsed} transitioning={transitioning} surfaceRef={surfaceRef} insideRef={insideRef} onToggle={() => void toggleSidebar()} />
-      <Content contentRef={contentRef} />
+    <div className="min-h-screen overflow-x-clip bg-white p-3">
+      <div className="mx-auto max-w-7xl px-6 lg:px-10">
+        <Header />
+        <Content />
+      </div>
     </div>
   );
 }

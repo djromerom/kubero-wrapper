@@ -21,8 +21,12 @@ Se consultó código público etiquetado; no se consultó `wood.atlasfy.site`:
   `message` y `variables`; resuelve `BranchHead`, **no admite fijar un SHA**.
 - [Lookup de repositorios](https://github.com/woodpecker-ci/woodpecker/blob/v3.18.0/server/api/repo.go):
   `GET /api/repos/lookup/{owner}/{repo}`. Se comprueban ID, `active`, `full_name`
-  y `forge_url`; el repositorio debe estar activado previamente en Woodpecker.
-  Atlas no activa repositorios ni crea webhooks en esta fase.
+  y `forge_url`. En modo `central` con `ATLAS_CI_CONFIG_EXTENSION_URL`, si el
+  repositorio no está activo Atlas lo activa (`GET /api/user/repos?all=true` para
+  obtener `forge_remote_id` y `POST /api/repos?forge_remote_id=`) y lo vincula a la
+  extensión con `PATCH /api/repos/{id}` (`config_extension_endpoint`,
+  `config_extension_exclusive=true`, `config_extension_netrc=false`). Woodpecker
+  sólo permite activar repositorios donde la cuenta técnica es administradora.
 - [Modelo del pipeline](https://github.com/woodpecker-ci/woodpecker/blob/v3.18.0/server/model/pipeline.go):
   se diferencian el ID global y el número dentro del repositorio. En 3.18,
   `repo_id` no se serializa en el JSON del pipeline: el cliente lo vincula al
@@ -58,6 +62,7 @@ publicada.
 | `ATLAS_CI_HTTP_TIMEOUT_SECONDS` | 15 (1–60). |
 | `ATLAS_CI_POLL_SECONDS` | 5 (1–300). |
 | `ATLAS_CI_RUN_TIMEOUT_SECONDS` | 3600 (60–86400); también limita la autorización de publicar. |
+| `ATLAS_CI_CONFIG_EXTENSION_URL` | Endpoint de la Configuration Extension, p. ej. `http://atlas-ci-extension.atlas-ci.svc.cluster.local/ciconfig`. En `central`, Atlas activa cada repositorio registrado y lo vincula a ella en modo exclusivo y sin netrc. Vacío: los repositorios deben activarse y vincularse a mano. |
 | `ATLAS_CI_TEST_REPOSITORY` | URL canónica del único repositorio piloto permitido en `repository-test`. |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL` | Integración individual GitHub existente, independiente del PAT Woodpecker. |
 | `GITHUB_API_URL` | Por defecto `https://api.github.com`; sólo se cambia en pruebas aisladas. |
@@ -194,8 +199,9 @@ Rotar los tokens sin cambiar las identidades/destinos no altera el contexto.
 
 Infraestructura, mediante su propia configuración Helm/Kubernetes:
 
-1. Activar los repositorios autorizados en Woodpecker y dar acceso a la cuenta
-   técnica. La autorización individual del usuario sigue resolviéndose en Atlas.
+1. Dar a la cuenta técnica permiso de administración sobre los repositorios
+   (p. ej. una organización del curso). Atlas los activa y vincula a la extensión
+   al construir; la autorización individual del usuario sigue resolviéndose en Atlas.
 2. Instalar la Configuration Extension y configurar
    `WOODPECKER_CONFIG_EXTENSION_ENDPOINT` y
    `WOODPECKER_CONFIG_EXTENSION_EXCLUSIVE=true`. Verificar firmas HTTP de

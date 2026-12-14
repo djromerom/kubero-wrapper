@@ -32,6 +32,12 @@ pub struct CiConfig {
 }
 
 impl CiConfig {
+    pub fn image_repository(&self, project: uuid::Uuid) -> String {
+        format!("{}/{project}", self.registry_namespace)
+    }
+    pub fn image_reference(&self, repository: &str, digest: &str) -> String {
+        format!("{}/{repository}@{digest}", self.registry_url.trim_start_matches("https://").trim_start_matches("http://"))
+    }
     pub fn from_env() -> anyhow::Result<Self> {
         let value = |name: &str| env::var(name).unwrap_or_default();
         Ok(Self {
@@ -162,7 +168,28 @@ pub struct Pipeline {
 }
 
 #[derive(Clone)]
-pub struct CiClients { config: CiConfig, woodpecker: Client, registry: Client }
+pub struct CiClients { config: CiConfig, woodpecker: Client, registry: RegistryReader }
+
+#[derive(Clone)]
+pub struct RegistryReader { http: Client, base: String, token: String, user: String, password: String }
+
+#[derive(Debug, PartialEq)]
+pub struct ImageDigests { pub root: String, pub manifest: String, pub config: String }
+
+impl RegistryReader {
+    pub fn new(c: &CiConfig) -> anyhow::Result<Self> {
+        secure_base(&c.registry_url,c.allow_http_loopback).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(c.registry_token.is_empty() || c.registry_user.is_empty(), "Elige Basic o Bearer para Registry");
+        anyhow::ensure!(c.registry_user.is_empty() == c.registry_password.is_empty(), "Registry Basic requiere usuario y contraseña");
+        let mut http=Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(c.timeout_seconds));
+        if !c.registry_ca_file.is_empty() {
+            http=http.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(&c.registry_ca_file)?)?);
+        }
+        Ok(Self {http:http.build()?,base:c.registry_url.clone(),token:c.registry_token.clone(),
+            user:c.registry_user.clone(),password:c.registry_password.clone()})
+    }
+}
 impl CiClients {
     pub fn new(config: CiConfig) -> anyhow::Result<Self> {
         for url in [&config.woodpecker_url, &config.registry_url] {
@@ -179,17 +206,11 @@ impl CiClients {
             extension_endpoint(&config.config_extension_url).map_err(anyhow::Error::msg)?;
         }
         anyhow::ensure!(valid_repository(&config.registry_namespace), "ATLAS_REGISTRY_NAMESPACE no válido");
-        anyhow::ensure!(config.registry_token.is_empty() || config.registry_user.is_empty(), "Elige Basic o Bearer para Registry");
-        anyhow::ensure!(config.registry_user.is_empty() == config.registry_password.is_empty(), "Registry Basic requiere usuario y contraseña");
         let builder = || Client::builder().redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(config.timeout_seconds));
         let woodpecker = builder().build()?;
-        let mut registry = builder();
-        if !config.registry_ca_file.is_empty() {
-            let pem = std::fs::read(&config.registry_ca_file)?;
-            registry = registry.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
-        }
-        Ok(Self { config, woodpecker, registry: registry.build()? })
+        let registry=RegistryReader::new(&config)?;
+        Ok(Self { config, woodpecker, registry })
     }
 
     pub async fn repository(&self, full_name: &str) -> ResultRemote<Repository> {
@@ -294,16 +315,22 @@ impl CiClients {
     }
 
     pub fn image_repository(&self, project_id: uuid::Uuid) -> String {
-        format!("{}/{}", self.config.registry_namespace, project_id)
+        self.config.image_repository(project_id)
     }
     pub fn image_reference(&self, repository: &str, digest: &str) -> String {
-        format!("{}/{repository}@{digest}", self.config.registry_url.trim_start_matches("https://").trim_start_matches("http://"))
+        self.config.image_reference(repository, digest)
     }
+    pub async fn verify_image(&self, repo: &str, tag: &str) -> ResultRemote<String> {
+        if uuid::Uuid::parse_str(tag).is_err() {return Err(RemoteError::Invalid);}
+        Ok(self.registry.resolve(repo,tag).await?.root)
+    }
+}
+impl RegistryReader {
     async fn registry_get(&self, path: &str) -> ResultRemote<Response> {
-        let mut request = self.registry.get(format!("{}/v2/{path}", self.config.registry_url))
+        let mut request = self.http.get(format!("{}/v2/{path}", self.base))
             .header("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json");
-        if !self.config.registry_token.is_empty() { request = request.bearer_auth(&self.config.registry_token); }
-        else if !self.config.registry_user.is_empty() { request = request.basic_auth(&self.config.registry_user, Some(&self.config.registry_password)); }
+        if !self.token.is_empty() { request = request.bearer_auth(&self.token); }
+        else if !self.user.is_empty() { request = request.basic_auth(&self.user, Some(&self.password)); }
         checked(request.send().await).await
     }
     async fn manifest(&self, repo: &str, reference: &str) -> ResultRemote<(String, Value)> {
@@ -318,20 +345,28 @@ impl CiClients {
     }
 
     /// Verify content, not just the tag's existence. Follow an ARM64 index entry and its image config.
-    pub async fn verify_image(&self, repo: &str, tag: &str) -> ResultRemote<String> {
-        if !valid_repository(repo) || uuid::Uuid::parse_str(tag).is_err() { return Err(RemoteError::Invalid); }
-        let (root_digest, mut manifest) = self.manifest(repo, tag).await?;
+    pub async fn resolve(&self, repo: &str, reference: &str) -> ResultRemote<ImageDigests> {
+        let pinned=valid_digest(reference);
+        if !valid_repository(repo) || !(pinned || uuid::Uuid::parse_str(reference).is_ok()) { return Err(RemoteError::Invalid); }
+        let (root_digest, mut manifest) = self.manifest(repo, reference).await?;
+        let mut manifest_digest=root_digest.clone();
         if let Some(entries) = manifest["manifests"].as_array() {
-            let child = entries.iter().find(|e| e["platform"]["os"] == "linux" && e["platform"]["architecture"] == "arm64")
+            if pinned && manifest.get("mediaType").is_some() && !matches!(manifest["mediaType"].as_str(),Some("application/vnd.oci.image.index.v1+json"|"application/vnd.docker.distribution.manifest.list.v2+json")) {return Err(RemoteError::Invalid);}
+            let mut arm=entries.iter().filter(|e| e["platform"]["os"] == "linux" && e["platform"]["architecture"] == "arm64");
+            let child = arm.next()
                 .and_then(|e| e["digest"].as_str()).filter(|d| valid_digest(d)).ok_or(RemoteError::Invalid)?.to_owned();
-            manifest = self.manifest(repo, &child).await?.1;
+            if pinned && arm.next().is_some() {return Err(RemoteError::Invalid);}
+            (manifest_digest,manifest)=self.manifest(repo,&child).await?;
         }
+        if pinned && (!manifest["layers"].is_array() || manifest.get("manifests").is_some()
+            || manifest.get("mediaType").is_some() && !matches!(manifest["mediaType"].as_str(),Some("application/vnd.oci.image.manifest.v1+json"|"application/vnd.docker.distribution.manifest.v2+json"))
+            || !matches!(manifest["config"]["mediaType"].as_str(),Some("application/vnd.oci.image.config.v1+json"|"application/vnd.docker.container.image.v1+json"))) {return Err(RemoteError::Invalid);}
         let config = manifest["config"]["digest"].as_str().filter(|d| valid_digest(d)).ok_or(RemoteError::Invalid)?;
         let bytes = limited_bytes(self.registry_get(&format!("{repo}/blobs/{config}")).await?).await?;
         if digest(&bytes) != config { return Err(RemoteError::Invalid); }
-        let config: Value = serde_json::from_slice(&bytes).map_err(|_| RemoteError::Invalid)?;
-        if config["os"] != "linux" || config["architecture"] != "arm64" { return Err(RemoteError::Invalid); }
-        Ok(root_digest)
+        let contents: Value = serde_json::from_slice(&bytes).map_err(|_| RemoteError::Invalid)?;
+        if contents["os"] != "linux" || contents["architecture"] != "arm64" { return Err(RemoteError::Invalid); }
+        Ok(ImageDigests {root:root_digest,manifest:manifest_digest,config:config.into()})
     }
 }
 pub fn digest(bytes: &[u8]) -> String { format!("sha256:{:x}", Sha256::digest(bytes)) }
@@ -379,6 +414,40 @@ mod tests {
         let error=client.repository("team/app").await.unwrap_err();
         assert!(matches!(error,RemoteError::Rejected));
         assert!(!error.message().contains("secret"));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn registry_follows_verified_digests_through_multiarch_index() {
+        use axum::{http::StatusCode,response::IntoResponse};
+        let config_blob=json!({"os":"linux","architecture":"arm64"}).to_string();
+        let config_id=digest(config_blob.as_bytes());
+        let child=json!({"schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":config_id},"layers":[]}).to_string();
+        let arm=digest(child.as_bytes());
+        let entry=json!({"platform":{"os":"linux","architecture":"arm64"},"digest":arm});
+        let amd=json!({"platform":{"os":"linux","architecture":"amd64"},"digest":format!("sha256:{}","f".repeat(64))});
+        let index=json!({"schemaVersion":2,"manifests":[amd,entry]}).to_string();
+        let ambiguous=json!({"schemaVersion":2,"manifests":[entry,entry]}).to_string();
+        let root=digest(index.as_bytes());
+        let ambiguous_id=digest(ambiguous.as_bytes());
+        let resources=std::collections::HashMap::from([
+            (format!("/v2/atlas/site/manifests/{root}"),index),
+            (format!("/v2/atlas/site/manifests/{arm}"),child),
+            (format!("/v2/atlas/site/manifests/{ambiguous_id}"),ambiguous),
+            (format!("/v2/atlas/site/blobs/{config_id}"),config_blob)]);
+        let router=Router::new().fallback(move |uri:axum::http::Uri| {
+            let value=resources.get(uri.path()).cloned();
+            async move { match value {
+                Some(s)=>([("docker-content-digest",digest(s.as_bytes()))],s).into_response(),
+                None=>StatusCode::NOT_FOUND.into_response(),
+            }}
+        });
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base=format!("http://{}",listener.local_addr().unwrap());
+        let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap();});
+        let reader=RegistryReader::new(&config(&base)).unwrap();
+        assert_eq!(reader.resolve("atlas/site",&root).await.unwrap(),ImageDigests{root,manifest:arm,config:config_id});
+        assert!(matches!(reader.resolve("atlas/site",&ambiguous_id).await,Err(RemoteError::Invalid)));
         server.abort();
     }
 
@@ -459,11 +528,11 @@ mod tests {
         for _ in 0..50 { if tokio::net::TcpStream::connect(("127.0.0.1",port)).await.is_ok() { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
         let base=format!("https://localhost:{port}");
         let client=CiClients::new(config(&base)).unwrap();
-        assert!(client.registry.get(&base).send().await.is_err(),"untrusted certificate accepted");
+        assert!(client.registry.http.get(&base).send().await.is_err(),"untrusted certificate accepted");
         let mut cfg=config(&base); cfg.registry_ca_file=cert.to_str().unwrap().into();
         let client=CiClients::new(cfg).unwrap();
-        assert!(client.registry.get(&base).send().await.unwrap().status().is_success());
-        assert!(client.registry.get(format!("https://127.0.0.1:{port}")).send().await.is_err(),"hostname mismatch accepted");
+        assert!(client.registry.http.get(&base).send().await.unwrap().status().is_success());
+        assert!(client.registry.http.get(format!("https://127.0.0.1:{port}")).send().await.is_err(),"hostname mismatch accepted");
         drop(server);
         assert!(dir.starts_with(std::env::temp_dir()));
         std::fs::remove_dir_all(dir).unwrap();

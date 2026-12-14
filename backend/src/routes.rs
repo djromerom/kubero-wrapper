@@ -22,16 +22,17 @@ use crate::{
 
 #[derive(Clone)]
 pub struct AppState {
+    pub cd_observer: Option<std::sync::Arc<crate::cd::verify::Observer>>,
     pub config: Config,
     pub db: sqlx::PgPool,
     pub event_bus: EventBus,
     pub ci_clients: Option<crate::ci_clients::CiClients>,
+    pub kubero: Option<crate::kubero_client::KuberoClient>,
     pub ws_manager: WsManager,
 }
 
 pub fn create_router(state: AppState) -> Router {
     let public_routes = Router::new()
-        .route("/api/health", get(health_check))
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
         .route("/api/github/callback", get(github::callback));
@@ -43,12 +44,12 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/projects/:id/resubmit", post(resubmit_project))
         .route("/api/projects/:id/ci/runs", get(ci::list))
         .route("/api/projects/:id/ci/retry", post(ci::retry))
-        .route("/api/projects/:id/deployment/retry", post(cd_unavailable))
+        .route("/api/projects/:id/deployment/retry", post(crate::cd::retry))
         .route("/api/projects/:id/configuration", get(get_project_configuration).put(save_project_configuration))
         .route("/api/projects/:id/runtime-logs", get(cd_unavailable))
         .route("/api/projects/:id/builds", get(list_builds))
         .route("/api/projects/:id/webhook", get(cd_unavailable))
-        .route("/api/projects/:id/deployment-status", get(cd_unavailable))
+        .route("/api/projects/:id/deployment-status", get(crate::cd::status))
         .route("/api/ws", get(ws_handler))
         .route("/api/github/status", get(github::status))
         .route("/api/github/connect", get(github::connect))
@@ -68,6 +69,10 @@ pub fn create_router(state: AppState) -> Router {
         ));
 
     let admin_routes = Router::new()
+        .route("/api/admin/projects/:id/cd-pilot/pipeline", post(crate::cd::pilot::pipeline))
+        .route("/api/admin/projects/:id/cd-pilot/deploy", post(crate::cd::pilot::deploy))
+        .route("/api/admin/kubero/pipelines", get(kubero_pipelines))
+        .route("/api/admin/kubero/pipelines/:pipeline/apps", get(kubero_apps))
         .route("/api/admin/projects", get(admin_list_projects))
         .route("/api/admin/projects/:id", delete(admin_delete_project))
         .route("/api/admin/cluster", get(cd_unavailable))
@@ -82,6 +87,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/internal/ci/runs/:id/authorization", get(ci::authorization));
 
     Router::new()
+        .merge(crate::health::router().with_state(state.db.clone()))
         .merge(public_routes)
         .merge(protected_routes)
         .merge(admin_routes)
@@ -93,16 +99,23 @@ async fn cd_unavailable() -> AppResult<StatusCode> {
     Err(AppError::ServiceUnavailable("El despliegue con Kubero no está habilitado en esta fase de CI.".into()))
 }
 
-async fn health_check(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let db_ok = sqlx::query("SELECT 1")
-        .execute(&state.db)
-        .await
-        .is_ok();
-    Json(json!({
-        "status": if db_ok { "ok" } else { "degraded" },
-        "version": env!("CARGO_PKG_VERSION"),
-        "db": db_ok,
-    }))
+impl AppState {
+    fn kubero_inventory(&self) -> AppResult<&crate::kubero_client::KuberoClient> {
+        self.kubero.as_ref().ok_or_else(|| AppError::ServiceUnavailable(
+            "La consulta de Kubero no está configurada.".into(),
+        ))
+    }
+}
+
+async fn kubero_pipelines(State(state): State<AppState>) -> AppResult<Json<crate::kubero_client::PipelineList>> {
+    Ok(Json(state.kubero_inventory()?.pipelines().await?))
+}
+
+async fn kubero_apps(
+    State(state): State<AppState>,
+    Path(pipeline): Path<String>,
+) -> AppResult<Json<crate::kubero_client::PipelineApps>> {
+    Ok(Json(state.kubero_inventory()?.applications(&pipeline).await?))
 }
 
 async fn register(
@@ -115,7 +128,7 @@ async fn register(
         .await?;
 
     if existing > 0 {
-        return Err(AppError::Conflict("Email already registered".into()));
+        return Err(AppError::Conflict("Ese correo ya está registrado".into()));
     }
 
     let password_hash = auth::hash_password(&req.password)?;
@@ -236,6 +249,21 @@ async fn create_project(
         let Json(project) = get_project(State(state), Extension(auth_user), Path(id)).await?;
         return Ok((StatusCode::OK, Json(project)));
     }
+    // Different request IDs can refer to the same canonical repository.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("repo:{}:{}", auth_user.id, req.repo_url.to_ascii_lowercase()))
+        .execute(&mut *tx).await?;
+    let repo_taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE user_id=$1 AND lower(repo_url)=lower($2) \
+         AND status != 'deleted' AND deletion_requested_at IS NULL)",
+    )
+    .bind(auth_user.id)
+    .bind(&req.repo_url)
+    .fetch_one(&mut *tx)
+    .await?;
+    if repo_taken {
+        return Err(AppError::Conflict("Este repositorio ya está registrado en tu cuenta.".into()));
+    }
     for sequence in 1..=1000 {
         let suffix = if sequence == 1 { String::new() } else { format!("-{sequence}") };
         let prefix = base_slug.chars().take(49 - suffix.len()).collect::<String>();
@@ -343,6 +371,11 @@ async fn request_project_deletion(state: &AppState, id: Uuid, user: &AuthUser) -
         "SELECT status::text,ci_managed,kubero_app,domain FROM projects WHERE id=$1 AND (user_id=$2 OR $3) FOR UPDATE")
         .bind(id).bind(user.id).bind(user.role == "admin").fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound)?;
     if status == "deleted" { return Ok((StatusCode::OK, Json(json!({"deleted":true})))); }
+    let cd_target: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM cd_targets WHERE project_id=$1)")
+        .bind(id).fetch_one(&mut *tx).await?;
+    if cd_target {
+        return Err(AppError::Conflict("El proyecto tiene un destino CD reservado. Concilia sus recursos antes de archivarlo.".into()));
+    }
     if !managed || app.is_some() || domain.is_some() || status == "running" || status == "building" {
         return Err(AppError::Conflict("El proyecto conserva recursos históricos. Su retirada requiere la integración de CD; no se ha eliminado ningún recurso.".into()));
     }
@@ -353,6 +386,9 @@ async fn request_project_deletion(state: &AppState, id: Uuid, user: &AuthUser) -
         return Err(AppError::Conflict("Espera a que termine o se concilie la ejecución de CI antes de archivar.".into()));
     }
     sqlx::query("UPDATE ci_runs SET status='cancelled',completed_at=NOW(),updated_at=NOW(),lease_id=NULL,lease_until=NULL WHERE project_id=$1 AND completed_at IS NULL")
+        .bind(id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE cd_deployments SET status='superseded',message='Proyecto archivado.',updated_at=now()
+        WHERE project_id=$1 AND status IN ('queued','applying','verifying')")
         .bind(id).execute(&mut *tx).await?;
     sqlx::query("UPDATE projects SET status='deleted',updated_at=NOW() WHERE id=$1")
         .bind(id).execute(&mut *tx).await?;

@@ -39,7 +39,7 @@ async fn mock(State(state): State<Shared>, request: Request<Body>) -> Response {
     let auth = request.headers().get("authorization").and_then(|v|v.to_str().ok()).unwrap_or("").to_string();
     if path.starts_with("/user/") || path.starts_with("/repos/") {
         if auth != "Bearer mock-user-github" { return StatusCode::UNAUTHORIZED.into_response(); }
-        if path == "/user/installations" { return json_response(json!({"installations":[{"id":8,"app_id":7}]})); }
+        if path == "/user/installations" { return json_response(json!({"installations":[{"id":9,"app_id":7,"suspended_at":"2026-01-01T00:00:00Z"},{"id":8,"app_id":7,"suspended_at":null}]})); }
         if path == "/user/installations/8/repositories" {
             // The real target is only on page 2, and is owned by an organization.
             let repos: Vec<Value> = if query.contains("page=2") { vec![json!({"id":1001,"full_name":"team/app","owner":{"login":"team"},"html_url":"https://github.com/team/app"})] }
@@ -146,6 +146,15 @@ async fn wait_status(client: &Client, base: &str, token: &str, id: &str, expecte
 async fn register(client: &Client, base: &str) -> Result<Value> {
     Ok(client.post(format!("{base}/auth/register")).json(&json!({"name":"CI integration","email":format!("{}@example.invalid",Uuid::new_v4()),"password":"isolated-test-password"}))
         .send().await?.error_for_status()?.json().await?)
+}
+// Each independent scenario registers the same mock repository under its own test owner.
+async fn scenario_owner(client: &Client, base: &str, db: &PgPool, users: &mut Vec<Uuid>) -> Result<String> {
+    let account = register(client, base).await?;
+    let id = Uuid::parse_str(account["user"]["id"].as_str().unwrap())?;
+    users.push(id);
+    sqlx::query("INSERT INTO github_accounts(user_id,github_user_id,github_login,access_token) VALUES ($1,$2,'student','mock-user-github')")
+        .bind(id).bind(100 + users.len() as i64).execute(db).await?;
+    Ok(account["token"].as_str().unwrap().to_owned())
 }
 fn project_body() -> Value { let id=Uuid::new_v4(); json!({"request_id":id,"name":format!("CI {}",&id.to_string()[..8]),"repo_url":"https://github.com/team/app","branch":"main","purpose":"CI mock test"}) }
 
@@ -270,6 +279,7 @@ async fn registration_ci_publication_and_uncertain_request_recovery() -> Result<
     let other = register(&client,&base).await?;
     let other_id = Uuid::parse_str(other["user"]["id"].as_str().unwrap())?;
     sqlx::query("INSERT INTO github_accounts(user_id,github_user_id,github_login,access_token) VALUES ($1,7,'student','mock-user-github')").bind(owner).execute(&db).await?;
+    let mut fixture_users = vec![owner, other_id];
     let outcome: Result<()> = async {
         let body=project_body();
         let request = || client.post(format!("{base}/projects")).bearer_auth(token).json(&body).send();
@@ -285,6 +295,8 @@ async fn registration_ci_publication_and_uncertain_request_recovery() -> Result<
         ensure!(forbidden.status()==reqwest::StatusCode::UNAUTHORIZED,"user token authorized publication");
         let mut conflicting=body.clone(); conflicting["purpose"]=json!("changed");
         ensure!(client.post(format!("{base}/projects")).bearer_auth(token).json(&conflicting).send().await?.status()==reqwest::StatusCode::CONFLICT,"key reuse accepted");
+        let duplicate = client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?;
+        ensure!(duplicate.status()==reqwest::StatusCode::CONFLICT, "a second registration for the same repository succeeded");
         let mut forbidden_repo=project_body(); forbidden_repo["repo_url"]=json!("https://github.com/team/not-authorized");
         ensure!(client.post(format!("{base}/projects")).bearer_auth(token).json(&forbidden_repo).send().await?.status()==reqwest::StatusCode::FORBIDDEN,"repository authorization bypassed");
         let published=wait_status(&client,&base,token,id,"published").await?;
@@ -298,50 +310,62 @@ async fn registration_ci_publication_and_uncertain_request_recovery() -> Result<
         authorization_matrix(&client, &base, &db, id, token).await?;
         for mode in ["lost","timeout"] {
             shared.lock().unwrap().mode=mode.into();
-            let p:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.error_for_status()?.json().await?;
-            wait_status(&client,&base,token,p["id"].as_str().unwrap(),"published").await?;
+            let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+            let create = || client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send();
+            let (first, second) = tokio::try_join!(create(), create())?;
+            let (created, duplicate) = if first.status().is_success() { (first, second) } else { (second, first) };
+            ensure!(created.status()==StatusCode::CREATED && duplicate.status()==StatusCode::CONFLICT, "concurrent registrations must reserve the repository once");
+            let p:Value=created.json().await?;
+            wait_status(&client,&base,&scenario_token,p["id"].as_str().unwrap(),"published").await?;
         }
         ensure!(shared.lock().unwrap().posts==3,"uncertain POST was repeated");
         shared.lock().unwrap().mode="failure".into();
-        let failed:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let failed:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
         let fid=failed["id"].as_str().unwrap();
-        wait_status(&client,&base,token,fid,"failed").await?;
+        wait_status(&client,&base,&scenario_token,fid,"failed").await?;
         shared.lock().unwrap().mode="".into();
-        let retry=client.post(format!("{base}/projects/{fid}/ci/retry")).bearer_auth(token).send().await?;
+        let retry=client.post(format!("{base}/projects/{fid}/ci/retry")).bearer_auth(&scenario_token).send().await?;
         ensure!(retry.status()==reqwest::StatusCode::NO_CONTENT,"retry rejected");
-        ensure!(client.post(format!("{base}/projects/{fid}/ci/retry")).bearer_auth(token).send().await?.status()==reqwest::StatusCode::CONFLICT,"active duplicate accepted");
-        wait_status(&client,&base,token,fid,"published").await?;
+        ensure!(client.post(format!("{base}/projects/{fid}/ci/retry")).bearer_auth(&scenario_token).send().await?.status()==reqwest::StatusCode::CONFLICT,"active duplicate accepted");
+        wait_status(&client,&base,&scenario_token,fid,"published").await?;
         shared.lock().unwrap().registry_bad=true;
-        let bad:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
-        let bad=wait_status(&client,&base,token,bad["id"].as_str().unwrap(),"failed").await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let bad:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
+        let bad=wait_status(&client,&base,&scenario_token,bad["id"].as_str().unwrap(),"failed").await?;
         ensure!(bad["ci"]["image_digest"].is_null(),"bad digest accepted");
         shared.lock().unwrap().registry_bad=false;
         shared.lock().unwrap().registry_wrong_arch=true;
-        let wrong_arch:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
-        let wrong_arch=wait_status(&client,&base,token,wrong_arch["id"].as_str().unwrap(),"failed").await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let wrong_arch:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
+        let wrong_arch=wait_status(&client,&base,&scenario_token,wrong_arch["id"].as_str().unwrap(),"failed").await?;
         ensure!(wrong_arch["ci"]["image_digest"].is_null(),"AMD64 accepted as ARM64");
         shared.lock().unwrap().registry_wrong_arch=false;
         shared.lock().unwrap().registry_missing=true;
-        let missing:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
-        wait_status(&client,&base,token,missing["id"].as_str().unwrap(),"verifying").await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let missing:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
+        wait_status(&client,&base,&scenario_token,missing["id"].as_str().unwrap(),"verifying").await?;
         shared.lock().unwrap().registry_missing=false;
-        wait_status(&client,&base,token,missing["id"].as_str().unwrap(),"published").await?;
+        wait_status(&client,&base,&scenario_token,missing["id"].as_str().unwrap(),"published").await?;
         let posts = shared.lock().unwrap().posts;
         { let mut remote=shared.lock().unwrap(); remote.mode="changed-before-submit".into(); remote.commit_reads=0; }
-        let changed:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
-        wait_status(&client,&base,token,changed["id"].as_str().unwrap(),"failed").await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let changed:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
+        wait_status(&client,&base,&scenario_token,changed["id"].as_str().unwrap(),"failed").await?;
         ensure!(shared.lock().unwrap().posts==posts,"changed commit submitted to CI");
         shared.lock().unwrap().mode="wrong-author".into();
-        let author:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
-        let author=wait_status(&client,&base,token,author["id"].as_str().unwrap(),"submission_unknown").await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let author:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
+        let author=wait_status(&client,&base,&scenario_token,author["id"].as_str().unwrap(),"submission_unknown").await?;
         ensure!(author["ci"]["image_digest"].is_null(),"untrusted CI author accepted");
         shared.lock().unwrap().mode="mismatch".into();
-        let mismatch:Value=client.post(format!("{base}/projects")).bearer_auth(token).json(&project_body()).send().await?.json().await?;
+        let scenario_token = scenario_owner(&client, &base, &db, &mut fixture_users).await?;
+        let mismatch:Value=client.post(format!("{base}/projects")).bearer_auth(&scenario_token).json(&project_body()).send().await?.json().await?;
         let mid=mismatch["id"].as_str().unwrap();
-        let mismatch=wait_status(&client,&base,token,mid,"submission_unknown").await?;
+        let mismatch=wait_status(&client,&base,&scenario_token,mid,"submission_unknown").await?;
         ensure!(mismatch["ci"]["image_digest"].is_null(),"wrong commit accepted");
-        ensure!(client.post(format!("{base}/projects/{mid}/ci/retry")).bearer_auth(token).send().await?.status()==reqwest::StatusCode::CONFLICT,"uncertain run retried");
-        ensure!(client.delete(format!("{base}/projects/{mid}")).bearer_auth(token).send().await?.status()==reqwest::StatusCode::CONFLICT,"inflight run archived");
+        ensure!(client.post(format!("{base}/projects/{mid}/ci/retry")).bearer_auth(&scenario_token).send().await?.status()==reqwest::StatusCode::CONFLICT,"uncertain run retried");
+        ensure!(client.delete(format!("{base}/projects/{mid}")).bearer_auth(&scenario_token).send().await?.status()==reqwest::StatusCode::CONFLICT,"inflight run archived");
         let archived:Value=client.delete(format!("{base}/projects/{id}")).bearer_auth(token).send().await?.json().await?;
         ensure!(archived["deleted"]==true,"completed project not archived");
         let retained:i64=sqlx::query_scalar("SELECT count(*) FROM ci_runs WHERE project_id=$1").bind(Uuid::parse_str(id)?).fetch_one(&db).await?;
@@ -350,7 +374,7 @@ async fn registration_ci_publication_and_uncertain_request_recovery() -> Result<
         Ok(())
     }.await;
     drop(server);
-    sqlx::query("DELETE FROM users WHERE id=ANY($1)").bind(vec![owner,other_id]).execute(&db).await?;
+    sqlx::query("DELETE FROM users WHERE id=ANY($1)").bind(fixture_users).execute(&db).await?;
     mock_task.abort();
     outcome
 }

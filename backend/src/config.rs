@@ -2,6 +2,7 @@ use std::env;
 
 #[derive(Clone)]
 pub struct Config {
+    pub cd: crate::cd::CdConfig,
     pub ci: crate::ci_clients::CiConfig,
     pub github_api_url: String,
     pub database_url: String,
@@ -20,8 +21,11 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
+        let ci = crate::ci_clients::CiConfig::from_env()?;
+        let mut cd = crate::cd::CdConfig::from_env();
+        cd.pilot = crate::cd::pilot::Pilot::from_env(&cd, &ci)?;
         Ok(Self {
-            ci: crate::ci_clients::CiConfig::from_env()?,
+            cd, ci,
             github_api_url: env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".into()).trim_end_matches('/').into(),
             database_url: env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/kubero_wrapper".into()),

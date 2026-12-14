@@ -29,13 +29,12 @@ struct GitHubStateClaims {
     exp: usize,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct GitHubCallbackQuery {
     code: Option<String>,
     state: Option<String>,
     installation_id: Option<i64>,
     error: Option<String>,
-    error_description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +53,31 @@ fn client() -> AppResult<reqwest::Client> {
 fn github_connection_error(error: reqwest::Error) -> AppError {
     tracing::warn!(timeout = error.is_timeout(), connection = error.is_connect(), decoding = error.is_decode(), "GitHub request failed");
     AppError::ServiceUnavailable("No se pudo completar la consulta a GitHub. Tus cambios no se han enviado; vuelve a intentarlo en unos momentos.".into())
+}
+
+fn oauth_rejected() -> AppError {
+    AppError::BadRequest("GitHub authorization failed".into())
+}
+
+async fn read_oauth_token(response: reqwest::Response) -> AppResult<String> {
+    let status = response.status();
+    let body = response.json::<Value>().await.unwrap_or(Value::Null);
+    if status.is_success() && body.get("error").is_none() {
+        if let Some(token) = body["access_token"].as_str().filter(|s| !s.trim().is_empty()) {
+            return Ok(token.to_owned());
+        }
+    }
+
+    // Only these literals may enter the log, even if GitHub echoes request data.
+    let oauth_error = match body["error"].as_str() {
+        Some("incorrect_client_credentials") => "incorrect_client_credentials",
+        Some("redirect_uri_mismatch") => "redirect_uri_mismatch",
+        Some("bad_verification_code") => "bad_verification_code",
+        Some("unverified_user_email") => "unverified_user_email",
+        _ => "unknown_oauth_error",
+    };
+    tracing::warn!(http_status = status.as_u16(), oauth_error, "GitHub OAuth token exchange failed");
+    Err(oauth_rejected())
 }
 
 fn ensure_configured(state: &AppState) -> AppResult<()> {
@@ -147,10 +171,8 @@ pub(crate) async fn callback(
     Query(query): Query<GitHubCallbackQuery>,
 ) -> AppResult<Redirect> {
     ensure_configured(&state)?;
-    if let Some(error) = query.error {
-        return Err(AppError::BadRequest(
-            query.error_description.unwrap_or(error),
-        ));
+    if query.error.is_some() {
+        return Err(oauth_rejected());
     }
 
     let code = query
@@ -184,22 +206,12 @@ pub(crate) async fn callback(
         }))
         .send()
         .await
-        .map_err(|error| AppError::Internal(error.to_string()))?;
-    if !token_response.status().is_success() {
-        return Err(AppError::BadRequest("GitHub authorization failed".into()));
-    }
-    let token_data: Value = token_response
-        .json()
-        .await
-        .map_err(|error| AppError::Internal(error.to_string()))?;
-    let access_token = token_data
-        .get("access_token")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AppError::BadRequest("GitHub did not return an access token".into()))?;
+        .map_err(github_connection_error)?;
+    let access_token = read_oauth_token(token_response).await?;
 
     let user_response = http
         .get(format!("{}/user", state.config.github_api_url))
-        .bearer_auth(access_token)
+        .bearer_auth(&access_token)
         .header("User-Agent", USER_AGENT)
         .send()
         .await
@@ -225,7 +237,7 @@ pub(crate) async fn callback(
         .github_app_id
         .parse::<i64>()
         .map_err(|_| AppError::Internal("GITHUB_APP_ID must be a number".into()))?;
-    let installations = fetch_installations(&state, &http, access_token).await?;
+    let installations = fetch_installations(&state, &http, &access_token).await?;
     let valid_installation = installations.iter().any(|installation| {
         installation.get("app_id").and_then(Value::as_i64) == Some(configured_app_id)
             && query.installation_id.map_or(true, |expected| {
@@ -310,6 +322,7 @@ async fn installation_ids(state: &AppState, account: &GitHubAccount) -> AppResul
         .await?
         .into_iter()
         .filter(|item| item.get("app_id").and_then(Value::as_i64) == Some(app_id))
+        .filter(|item| item.get("suspended_at").map_or(true, Value::is_null))
         .filter_map(|item| item.get("id").and_then(Value::as_i64))
         .collect())
 }
@@ -461,6 +474,67 @@ pub(crate) async fn validate_project_source(
         .and_then(Value::as_str)
         .unwrap_or_default();
     Ok((sha.into(), message.into()))
+}
+
+#[cfg(test)]
+mod oauth_tests {
+    use super::*;
+    use axum::{body::to_bytes, http::Response, response::IntoResponse};
+    use std::{io, sync::{Arc, Mutex}};
+
+    #[derive(Clone, Default)]
+    struct LogCapture(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for LogCapture {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn token_exchange_logs_only_safe_fields_and_keeps_public_error_generic() {
+        let logs = LogCapture::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time().with_ansi(false).with_target(false)
+            .with_writer(move || writer.clone()).finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        for (status, body, expected) in [
+            (200, r#"{"error":"bad_verification_code","error_description":"private-code"}"#, "bad_verification_code"),
+            (401, r#"{"error":"incorrect_client_credentials","client_secret":"private-secret"}"#, "incorrect_client_credentials"),
+            (400, r#"{"error":"redirect_uri_mismatch","error_uri":"?state=private-state"}"#, "redirect_uri_mismatch"),
+            (200, r#"{"error":"unverified_user_email","access_token":"private-token"}"#, "unverified_user_email"),
+            (200, r#"{"error":"private-input\nforged-log"}"#, "unknown_oauth_error"),
+            (200, r#"{"access_token":" "}"#, "unknown_oauth_error"),
+            (200, "{}", "unknown_oauth_error"),
+            (403, r#"{"access_token":"private-token"}"#, "unknown_oauth_error"),
+            (502, "private-invalid-json", "unknown_oauth_error"),
+        ] {
+            logs.0.lock().unwrap().clear();
+            let upstream = Response::builder().status(status).body(body).unwrap();
+            let public = read_oauth_token(upstream.into()).await.unwrap_err().into_response();
+            assert_eq!(public.status(), StatusCode::BAD_REQUEST);
+            let bytes = to_bytes(public.into_body(), 1024).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(),
+                       json!({"error": "Solicitud inválida: GitHub authorization failed"}));
+            let log = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(log.lines().count(), 1);
+            assert!(log.contains(&format!("http_status={status}")));
+            assert!(log.contains(&format!("oauth_error=\"{expected}\"")));
+            assert!(!log.contains("private-"));
+        }
+
+        logs.0.lock().unwrap().clear();
+        let success = Response::new(r#"{"access_token":"private-token","token_type":"bearer"}"#);
+        assert_eq!(read_oauth_token(success.into()).await.unwrap(), "private-token");
+        assert!(logs.0.lock().unwrap().is_empty());
+    }
 }
 
 #[cfg(test)]

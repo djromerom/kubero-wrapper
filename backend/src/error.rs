@@ -4,15 +4,15 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum AppError {
-    #[error("Not found")]
+    #[error("No encontrado")]
     NotFound,
-    #[error("Unauthorized")]
+    #[error("Credenciales inválidas o sesión expirada")]
     Unauthorized,
-    #[error("Forbidden")]
+    #[error("No tienes permiso para hacer esto")]
     Forbidden,
-    #[error("Bad request: {0}")]
+    #[error("Solicitud inválida: {0}")]
     BadRequest(String),
-    #[error("Conflict: {0}")]
+    #[error("{0}")]
     Conflict(String),
     #[error("Database error: {0}")]
     Database(#[from] sqlx::Error),
@@ -37,7 +37,7 @@ impl IntoResponse for AppError {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             Self::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
             Self::ServiceUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, self.to_string()),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error".into()),
+            _ => (StatusCode::INTERNAL_SERVER_ERROR, "Error interno del servidor".into()),
         };
 
         (status, Json(json!({ "error": message }))).into_response()

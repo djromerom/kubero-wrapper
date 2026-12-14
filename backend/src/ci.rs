@@ -60,7 +60,7 @@ pub async fn response(state: &AppState, project: Project) -> AppResult<ProjectRe
     Ok(response)
 }
 
-async fn authorize(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<()> {
+pub(crate) async fn authorize(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<()> {
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1 AND (user_id=$2 OR $3) AND status!='deleted')")
         .bind(id).bind(user.id).bind(user.role == "admin").fetch_one(&state.db).await?;
     if !exists { return Err(AppError::NotFound); }
@@ -142,7 +142,7 @@ pub async fn authorization(State(state): State<AppState>, Path(id): Path<String>
     }))))
 }
 
-fn context_matches(run: &CiRun, config: &CiConfig) -> bool {
+pub(crate) fn context_matches(run: &CiRun, config: &CiConfig) -> bool {
     run.woodpecker_url.as_deref() == Some(config.woodpecker_url.as_str())
         && run.registry_url.as_deref() == Some(config.registry_url.as_str())
         && run.expected_author.as_deref() == Some(config.expected_author.as_str())
@@ -274,7 +274,7 @@ async fn accept_pipeline(state: &AppState, run: &CiRun, pipeline: Pipeline) -> A
                 let reference = clients.image_reference(run.image_repository.as_deref().unwrap(), &digest);
                 sqlx::query("UPDATE ci_runs SET image_digest=$3,image_reference=$4 WHERE id=$1 AND lease_id=$2")
                     .bind(run.id).bind(run.lease_id).bind(digest).bind(reference).execute(&state.db).await?;
-                return save(state,run,"published",Some("Imagen publicada y verificada para linux/arm64. Despliegue pendiente de integración."),true).await;
+                return save(state,run,"published",Some("Imagen publicada y verificada para linux/arm64."),true).await;
             }
             Err(RemoteError::Invalid) => return save(state,run,"failed",Some("La imagen no tiene un digest válido o no corresponde a linux/arm64."),true).await,
             Err(e) => return save(state,run,"verifying",Some(e.message()),false).await,

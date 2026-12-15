@@ -1,0 +1,13 @@
+[Unit]
+Description=Actualiza el Wrapper de Atlas desde nuevo-wrapper
+Wants=network-online.target
+After=network-online.target k3s.service docker.service
+ConditionHost=k3s-atlas
+
+[Service]
+Type=oneshot
+UMask=0077
+StateDirectory=atlas-wrapper-release
+Environment=HOME=/root
+ExecStart=/usr/bin/python3 /usr/local/libexec/atlas-wrapper-release.py
+TimeoutStartSec=85min

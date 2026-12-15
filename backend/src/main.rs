@@ -2,6 +2,7 @@ mod auth;
 mod cd;
 mod ci;
 mod ci_clients;
+mod cluster;
 mod config;
 mod db;
 mod error;

@@ -1,0 +1,10 @@
+[Unit]
+Description=Consulta actualizaciones del Wrapper de Atlas
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

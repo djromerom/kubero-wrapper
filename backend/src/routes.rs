@@ -75,7 +75,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/admin/kubero/pipelines/:pipeline/apps", get(kubero_apps))
         .route("/api/admin/projects", get(admin_list_projects))
         .route("/api/admin/projects/:id", delete(admin_delete_project))
-        .route("/api/admin/cluster", get(cd_unavailable))
+        .route("/api/admin/cluster", get(crate::cluster::status))
         .route_layer(middleware::from_fn(auth::admin_middleware))
         .route_layer(middleware::from_fn_with_state(
             state.config.clone(),

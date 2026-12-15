@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { IconRefresh, IconServer } from '@tabler/icons-react';
-import { api, type ClusterStatus } from '../api';
+import { api, type ClusterStatus, type StorageReading } from '../api';
 
 function ResourceUsage({ label, usage }: { label: string; usage?: number | null }) {
   const value = typeof usage === 'number' && Number.isFinite(usage) ? Math.min(100, Math.max(0, usage)) : null;
@@ -19,6 +19,23 @@ function ResourceUsage({ label, usage }: { label: string; usage?: number | null 
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+const storageNumber = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
+
+function StorageUsage({ reading, fallback }: { reading?: StorageReading | null; fallback?: number | null }) {
+  const storage = reading && reading.capacity_bytes > 0 ? reading : null;
+  const usage = storage ? Math.round(storage.used_bytes / storage.capacity_bytes * 100) : fallback;
+  const unit = storage && storage.capacity_bytes >= 1024 ** 4 ? 'TiB' : 'GiB';
+  const divisor = unit === 'TiB' ? 1024 ** 4 : 1024 ** 3;
+  return (
+    <div className="space-y-1">
+      <ResourceUsage label="Almacenamiento" usage={usage} />
+      {storage && <p className="text-xs text-atlas-muted tabular-nums">
+        {storageNumber.format(storage.used_bytes / divisor)} de {storageNumber.format(storage.capacity_bytes / divisor)} {unit} en uso
+      </p>}
     </div>
   );
 }
@@ -101,7 +118,7 @@ export default function ClusterPage() {
                   </div>
                   <ResourceUsage label="CPU" usage={node.cpu_percent} />
                   <ResourceUsage label="Memoria" usage={node.memory_percent} />
-                  <ResourceUsage label="Almacenamiento" usage={node.storage_percent} />
+                  <StorageUsage reading={node.storage} fallback={node.storage_percent} />
                 </li>
               ))}
             </ul>

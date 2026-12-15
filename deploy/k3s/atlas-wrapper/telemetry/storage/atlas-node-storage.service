@@ -1,0 +1,10 @@
+[Unit]
+Description=Lee el almacenamiento real de los nodos de Atlas
+After=k3s.service
+ConditionHost=k3s-atlas
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 /usr/local/libexec/atlas-node-storage.py
+TimeoutStartSec=40s

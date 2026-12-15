@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use axum::{http::Request, Json};
 use chrono::{DateTime, Utc};
-use k8s_openapi::api::core::v1::Node;
+use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use kube::{api::ListParams, Api, Client, Config};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,14 @@ struct NodeStatus {
     cpu_percent: Option<u8>,
     memory_percent: Option<u8>,
     storage_percent: Option<u8>,
+    storage: Option<StorageReading>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct StorageReading {
+    observed_at: DateTime<Utc>,
+    used_bytes: u64,
+    capacity_bytes: u64,
 }
 
 #[derive(Deserialize)]
@@ -45,18 +53,23 @@ pub async fn status() -> AppResult<Json<ClusterStatus>> {
         .map_err(|_| unavailable())
         .and_then(|config| Client::try_from(config).map_err(|_| unavailable()))?;
     let nodes: Api<Node> = Api::all(client.clone());
+    let storage: Api<ConfigMap> = Api::default_namespaced(client.clone());
     let params = ListParams::default();
     let metrics_request = Request::get("/apis/metrics.k8s.io/v1beta1/nodes")
         .body(Vec::new()).map_err(|_| unavailable())?;
-    let (nodes, metrics) = tokio::join!(
+    let (nodes, metrics, storage) = tokio::join!(
         tokio::time::timeout(REQUEST_TIMEOUT, nodes.list(&params)),
         tokio::time::timeout(REQUEST_TIMEOUT, client.request::<NodeMetricsList>(metrics_request)),
+        tokio::time::timeout(REQUEST_TIMEOUT, storage.get("atlas-node-storage")),
     );
     let nodes = nodes.map_err(|_| unavailable())?.map_err(|error| {
         tracing::warn!(%error, "Atlas could not list Kubernetes nodes");
         unavailable()
     })?;
     let observed_at = Utc::now();
+    let data = storage.ok().and_then(Result::ok).and_then(|snapshot| snapshot.data);
+    let readings = data.as_ref().and_then(|data| data.get("readings.json"))
+        .map(|json| storage_readings(json, observed_at)).unwrap_or_default();
     let metrics: HashMap<_, _> = match metrics {
         Ok(Ok(metrics)) => metrics.items.into_iter().filter_map(|item| {
             let age = observed_at.signed_duration_since(item.timestamp).num_seconds();
@@ -78,6 +91,7 @@ pub async fn status() -> AppResult<Json<ClusterStatus>> {
             labels.contains_key("node-role.kubernetes.io/control-plane")
                 || labels.contains_key("node-role.kubernetes.io/master")
         });
+        let storage = readings.get(&name).cloned();
         Some(NodeStatus {
             name,
             role: if control_plane { "Control plane" } else { "Worker" },
@@ -87,12 +101,23 @@ pub async fn status() -> AppResult<Json<ClusterStatus>> {
                 .is_some_and(|conditions| conditions.iter().any(|entry| entry.type_ == "Ready" && entry.status == "True")),
             cpu_percent: percent("cpu"),
             memory_percent: percent("memory"),
-            // Metrics Server reports CPU and memory only.
-            storage_percent: None,
+            storage_percent: storage.as_ref().map(|value| {
+                (100.0 * value.used_bytes as f64 / value.capacity_bytes as f64).round() as u8
+            }),
+            storage,
         })
     }).collect();
     nodes.sort_by(|a, b| (a.role, &a.name).cmp(&(b.role, &b.name)));
     Ok(Json(ClusterStatus { name: "Atlas", observed_at, nodes }))
+}
+
+fn storage_readings(json: &str, now: DateTime<Utc>) -> HashMap<String, StorageReading> {
+    let mut readings: HashMap<String, StorageReading> = serde_json::from_str(json).unwrap_or_default();
+    readings.retain(|_, reading| {
+        let age = now.signed_duration_since(reading.observed_at).num_seconds();
+        (-15..=180).contains(&age) && reading.capacity_bytes > 0 && reading.used_bytes <= reading.capacity_bytes
+    });
+    readings
 }
 
 fn unavailable() -> AppError {
@@ -124,7 +149,8 @@ fn quantity(value: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::percentage;
+    use super::{percentage, storage_readings};
+    use chrono::{TimeZone, Utc};
 
     #[test]
     fn compares_cpu_and_memory_using_kubernetes_quantities() {
@@ -135,5 +161,20 @@ mod tests {
         assert_eq!(percentage("6", "4"), Some(100));
         assert_eq!(percentage("x", "4"), None);
         assert_eq!(percentage("1", "0"), None);
+    }
+
+    #[test]
+    fn ignores_expired_or_invalid_storage_samples() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 15, 16, 0, 0).unwrap();
+        let data = r#"{
+            "k3s-maia":{"observed_at":"2026-12-15T16:00:00Z","used_bytes":0,"capacity_bytes":100},
+            "k3s-atlas":{"observed_at":"2026-12-15T15:59:30Z","used_bytes":30,"capacity_bytes":100},
+            "old":{"observed_at":"2026-12-15T15:56:00Z","used_bytes":10,"capacity_bytes":100},
+            "invalid":{"observed_at":"2026-12-15T16:00:00Z","used_bytes":101,"capacity_bytes":100}
+        }"#;
+        let readings = storage_readings(data, now);
+        assert_eq!(readings.len(), 2);
+        assert_eq!(readings["k3s-maia"].used_bytes, 0);
+        assert_eq!(readings["k3s-atlas"].used_bytes, 30);
     }
 }

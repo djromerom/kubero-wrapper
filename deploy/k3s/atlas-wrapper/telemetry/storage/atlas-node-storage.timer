@@ -1,0 +1,10 @@
+[Unit]
+Description=Renueva las lecturas de almacenamiento de Atlas
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

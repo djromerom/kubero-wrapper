@@ -2,12 +2,14 @@ import { fieldClassName, fieldLabelClassName, controlClassName } from '../shared
 import AuthLayout from './AuthLayout';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { IconEye, IconEyeOff } from '@tabler/icons-react';
 import { api } from '../api';
 import { useAuth } from './AuthContext';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
@@ -60,10 +62,15 @@ export default function LoginPage() {
           <span className={fieldLabelClassName}>Correo electrónico</span>
           <input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} className={controlClassName} />
         </label>
-        <label className={fieldClassName}>
-          <span className={fieldLabelClassName}>Contraseña</span>
-          <input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className={controlClassName} />
-        </label>
+        <div className={fieldClassName}>
+          <label htmlFor="login-password" className={fieldLabelClassName}>Contraseña</label>
+          <input id="login-password" type={passwordVisible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className={`${controlClassName} pr-14 [&::-ms-reveal]:hidden`} />
+          <button type="button" aria-controls="login-password" aria-label={passwordVisible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            onClick={() => setPasswordVisible((visible) => !visible)}
+            className="absolute inset-y-1 right-1 grid aspect-square place-items-center rounded-md text-atlas-muted hover:bg-atlas-mist hover:text-atlas-ink focus-visible:outline-2 focus-visible:outline-atlas-red">
+            {passwordVisible ? <IconEyeOff size={19} aria-hidden="true" /> : <IconEye size={19} aria-hidden="true" />}
+          </button>
+        </div>
         <button disabled={loading} className="w-full rounded-lg bg-atlas-red px-4 py-3 font-medium text-white hover:bg-atlas-ink disabled:opacity-50">
           {loading ? 'Iniciando…' : 'Iniciar sesión'}
         </button>

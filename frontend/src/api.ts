@@ -175,6 +175,12 @@ export interface DeploymentStatus {
   message?: string;
 }
 
+export interface StorageReading {
+  observed_at: string;
+  used_bytes: number;
+  capacity_bytes: number;
+}
+
 export interface ClusterStatus {
   name: string;
   observed_at: string;
@@ -186,6 +192,7 @@ export interface ClusterStatus {
     cpu_percent?: number | null;
     memory_percent?: number | null;
     storage_percent?: number | null;
+    storage?: StorageReading | null;
   }[];
 }
 

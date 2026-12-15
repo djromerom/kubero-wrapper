@@ -137,9 +137,13 @@ async fn decode<T: serde::de::DeserializeOwned>(response: Result<Response, reqwe
 
 #[derive(Debug, Deserialize)]
 pub struct Repository {
+    // Woodpecker omits `id` (and may omit `forge_url`) for forge repositories never activated.
+    #[serde(default)]
     pub id: i64,
     pub full_name: String,
+    #[serde(default)]
     pub active: bool,
+    #[serde(default)]
     pub forge_url: String,
     #[serde(default)]
     pub forge_remote_id: String,
@@ -468,7 +472,10 @@ mod tests {
             }))
             .route("/api/user/repos", get(|State(s): State<S>, Query(q): Query<HashMap<String,String>>| async move {
                 assert_eq!(q.get("all").map(String::as_str), Some("true"));
-                Json(json!([{"id":0,"full_name":"other/x","active":false,"forge_url":"https://github.com/other/x","forge_remote_id":"1"}, repo(&s.lock().unwrap())]))
+                // Like Woodpecker 3.18, inactive forge repositories carry no `id`.
+                let mut target = repo(&s.lock().unwrap());
+                if target["id"] == 0 { target.as_object_mut().unwrap().remove("id"); }
+                Json(json!([{"full_name":"other/x","active":false,"forge_url":"https://github.com/other/x","forge_remote_id":"1"}, target]))
             }))
             .route("/api/repos", post(|State(s): State<S>, Query(q): Query<HashMap<String,String>>| async move {
                 assert_eq!(q.get("forge_remote_id").map(String::as_str), Some("4242"));

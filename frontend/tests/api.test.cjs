@@ -57,7 +57,12 @@ test('developer groups publication and HTTPS verification under deploying', () =
   assert.equal(developerStage(project, verifying), 'deploying');
   assert.equal(projectStage(project), 'publishing');
   assert.equal(projectStage(project, verifying), 'verifying');
-  assert.deepEqual(developerStages.map(({ id }) => id), ['queued', 'building', 'deploying', 'available', 'attention']);
+  const ready = { deployment: { ci_run_id: 'run', status: 'ready' } };
+  assert.equal(developerStage(project, ready), 'ready');
+  assert.equal(appUrl(project, ready), null);
+  assert.deepEqual(developerStages.map(({ id }) => id), ['queued', 'building', 'deploying', 'ready', 'available', 'attention']);
+  assert.equal(developerStages.find(({ id }) => id === 'ready').label, 'Listo');
+  assert.equal(developerStages.find(({ id }) => id === 'available').label, 'Desplegado');
 });
 
 test('project lists and details use the authenticated backend', async () => {

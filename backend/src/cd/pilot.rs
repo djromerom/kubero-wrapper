@@ -77,7 +77,7 @@ impl Pilot {
         };
         let Some(dep) = sqlx::query_as::<_, Deployment>(
             "SELECT * FROM cd_deployments WHERE project_id=$1 AND source='nas_pilot'
-            AND status IN ('queued','applying','verifying') AND next_poll_at<=now() FOR UPDATE",
+            AND status IN ('queued','applying','verifying','ready') AND next_poll_at<=now() FOR UPDATE",
         )
         .bind(self.project)
         .fetch_optional(&mut *tx)

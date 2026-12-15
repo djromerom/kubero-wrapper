@@ -6,7 +6,8 @@ export const projectStages = [
   { id: 'publishing', label: 'Imagen publicada', badge: 'bg-violet-50 text-violet-800' },
   { id: 'deploying', label: 'Desplegando', badge: 'bg-violet-50 text-violet-800' },
   { id: 'verifying', label: 'Verificando HTTPS', badge: 'bg-cyan-50 text-cyan-900' },
-  { id: 'available', label: 'Disponible', badge: 'bg-emerald-50 text-emerald-800' },
+  { id: 'ready', label: 'Listo', badge: 'bg-cyan-50 text-cyan-900' },
+  { id: 'available', label: 'Desplegado', badge: 'bg-emerald-50 text-emerald-800' },
   { id: 'attention', label: 'Requiere atención', badge: 'bg-amber-50 text-amber-900' },
 ] as const;
 
@@ -36,6 +37,7 @@ export function projectStage(project: Project, status?: DeploymentStatus): Proje
       case 'queued':
       case 'applying': return 'deploying';
       case 'verifying': return 'verifying';
+      case 'ready': return 'ready';
       case 'available': return appUrl(project, status) ? 'available' : 'attention';
       case 'failed':
       case 'blocked': return 'attention';

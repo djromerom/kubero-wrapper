@@ -14,7 +14,7 @@ export default function ProjectProgress({ projects, loading, selectedStage, onSe
   }
 
   return (
-    <ul aria-label="Proyectos por etapa" className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+    <ul aria-label="Proyectos por etapa" className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-6">
       {developerStages.map((stage) => (
         <li key={stage.id}>
           <button type="button" disabled={loading} aria-pressed={selectedStage === stage.id}

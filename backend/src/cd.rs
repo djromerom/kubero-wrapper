@@ -34,6 +34,7 @@ pub struct CdConfig {
     pub pilot: Option<pilot::Pilot>,
     pub enabled: bool,
     pub ci_project: Option<Uuid>,
+    pub all_projects: bool,
     pub pinning_validated: bool,
     pub ingress_validated: bool,
     pub pull_secret: String,
@@ -44,12 +45,16 @@ pub struct CdConfig {
     pub https_proxy: String,
 }
 impl CdConfig {
-    pub fn from_env() -> Self {
+    pub fn from_env() -> anyhow::Result<Self> {
         let var = |k| std::env::var(k).unwrap_or_default();
-        Self {
+        let project = var("ATLAS_CD_CI_PROJECT");
+        let ci_project = (!project.is_empty()).then(|| Uuid::parse_str(&project)).transpose()
+            .map_err(|_| anyhow::anyhow!("ATLAS_CD_CI_PROJECT debe ser un UUID válido"))?;
+        Ok(Self {
             pilot: None,
             enabled: var("ATLAS_CD_ENABLED") == "true",
-            ci_project: Uuid::parse_str(&var("ATLAS_CD_CI_PROJECT")).ok(),
+            ci_project,
+            all_projects: var("ATLAS_CD_ALL_PROJECTS") == "true",
             pinning_validated: var("ATLAS_CD_DIGEST_PINNING_VALIDATED") == "true",
             ingress_validated: var("ATLAS_CD_INGRESS_VALIDATED") == "true",
             pull_secret: var("ATLAS_CD_PULL_SECRET"),
@@ -58,7 +63,11 @@ impl CdConfig {
             context: var("ATLAS_CD_KUBERO_CONTEXT"),
             team: var("ATLAS_CD_KUBERO_TEAM"),
             https_proxy: var("ATLAS_CD_HTTPS_PROXY"),
-        }
+        })
+    }
+
+    fn allows_project(&self, id: Uuid) -> bool {
+        self.ci_project.map_or(self.all_projects, |reserved| reserved == id)
     }
 }
 
@@ -178,7 +187,7 @@ async fn attempt(db: &mut PgConnection, run: &CiRun) -> AppResult<Option<Deploym
 // retry; a poll/restart never increments the attempt number.
 async fn enqueue(db: &mut PgConnection, run: &CiRun, number: i32) -> AppResult<()> {
     sqlx::query("UPDATE cd_deployments SET status='superseded',message='Hay una publicación CI posterior.',updated_at=now()
-        WHERE project_id=$1 AND ci_run_id<>$2 AND status IN ('queued','applying','verifying','blocked','failed')")
+        WHERE project_id=$1 AND ci_run_id<>$2 AND status IN ('queued','applying','verifying','ready','blocked','failed')")
         .bind(run.project_id).bind(run.id).execute(&mut *db).await?;
     sqlx::query("INSERT INTO cd_deployments(project_id,ci_run_id,attempt,status,commit_sha,image_reference,image_digest)
         VALUES($1,$2,$3,'queued',$4,$5,$6)").bind(run.project_id).bind(run.id).bind(number)
@@ -189,7 +198,7 @@ async fn enqueue(db: &mut PgConnection, run: &CiRun, number: i32) -> AppResult<(
 async fn save(db: &mut PgConnection, id: Uuid, status: &str, message: &str) -> AppResult<()> {
     sqlx::query("UPDATE cd_deployments SET status=$2,message=$3,updated_at=clock_timestamp(),
         started_at=CASE WHEN $2='applying' THEN COALESCE(started_at,clock_timestamp()) ELSE started_at END,
-        next_poll_at=clock_timestamp()+interval '15 seconds' WHERE id=$1")
+        next_poll_at=clock_timestamp()+CASE WHEN $2='ready' THEN interval '1 minute' ELSE interval '15 seconds' END WHERE id=$1")
         .bind(id).bind(status).bind(message).execute(db).await?;
     Ok(())
 }
@@ -229,7 +238,7 @@ pub async fn retry(
             "CD está deshabilitado.".into(),
         ));
     }
-    if state.config.cd.ci_project != Some(id) {
+    if !state.config.cd.allows_project(id) {
         return Err(AppError::Conflict("CD no está autorizado para este proyecto.".into()));
     }
     let mut tx = state.db.begin().await?;
@@ -251,7 +260,7 @@ pub async fn retry(
     let number = match attempt(&mut tx, &run).await? {
         None => 1,
         Some(d) if matches!(d.status.as_str(), "failed" | "blocked") => d.attempt + 1,
-        Some(d) if matches!(d.status.as_str(), "queued" | "applying" | "verifying") => {
+        Some(d) if matches!(d.status.as_str(), "queued" | "applying" | "verifying" | "ready") => {
             return Ok(StatusCode::ACCEPTED)
         }
         _ => {
@@ -319,27 +328,32 @@ pub(super) async fn tick(state: &AppState) -> AppResult<bool> {
     if let Some(pilot) = &state.config.cd.pilot {
         return pilot.tick(state).await;
     }
-    let Some(project) = state.config.cd.ci_project.filter(|_| state.config.cd.enabled) else {
+    let config = &state.config.cd;
+    if !config.enabled || (config.ci_project.is_none() && !config.all_projects) {
         return Ok(false);
-    };
+    }
     let mut tx = state.db.begin().await?;
-    // Ordered by CI creation, never completion time: a late publication cannot
-    // overwrite a newer release. Skip projects currently owned by another worker.
-    let source:Option<Source>=sqlx::query_as("SELECT p.repo_url,p.branch,p.source_commit,p.deployment_config,p.domain FROM projects p
-        JOIN LATERAL (SELECT id,created_at FROM ci_runs WHERE project_id=p.id AND status='published' ORDER BY created_at DESC,id DESC LIMIT 1) c ON true
+    // Order runs by creation and consider only the current source revision.
+    let Some(project) = sqlx::query_scalar::<_, Uuid>("SELECT p.id FROM projects p
+        JOIN LATERAL (SELECT id,created_at,repo_url,branch,commit_sha FROM ci_runs
+            WHERE project_id=p.id AND status='published' ORDER BY created_at DESC,id DESC LIMIT 1) c ON true
         LEFT JOIN LATERAL (SELECT id,status,next_poll_at FROM cd_deployments WHERE ci_run_id=c.id ORDER BY attempt DESC LIMIT 1) d ON true
-        WHERE p.id=$1 AND NOT EXISTS (SELECT 1 FROM cd_targets t WHERE t.project_id=p.id AND t.pilot_pipeline_ready IS NOT NULL)
+        WHERE ($1::uuid IS NULL OR p.id=$1) AND NOT EXISTS (SELECT 1 FROM cd_targets t WHERE t.project_id=p.id AND t.pilot_pipeline_ready IS NOT NULL)
         AND p.ci_managed AND p.status!='deleted' AND p.deletion_requested_at IS NULL
-        AND (d.id IS NULL OR (d.status IN ('queued','applying','verifying') AND d.next_poll_at<=now()))
+        AND c.repo_url=p.repo_url AND c.branch=p.branch AND c.commit_sha=p.source_commit
+        AND ((d.id IS NULL AND (p.cd_next_check_run IS DISTINCT FROM c.id OR p.cd_next_check_at<=now()))
+            OR (d.status IN ('queued','applying','verifying','ready') AND d.next_poll_at<=now()))
         ORDER BY COALESCE(d.next_poll_at,c.created_at),p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED")
-        .bind(project).fetch_optional(&mut *tx).await?;
-    let Some(source) = source else {
-        return Ok(false);
-    };
+        .bind(config.ci_project).fetch_optional(&mut *tx).await? else { return Ok(false) };
+    let Some(source) = lock_source(&mut tx, project).await? else { return Ok(false) };
     let run = latest_ci(&mut tx, project).await?;
     let repository = pinned_repository(&run, &state.config.ci).filter(|_| source.matches(&run));
     let Some(dep) = attempt(&mut tx, &run).await? else {
         if repository.is_none() || require_registry_proof(state, &run).await.is_err() {
+            // An invalid or temporarily unreachable publication cannot starve other projects.
+            sqlx::query("UPDATE projects SET cd_next_check_run=$2,cd_next_check_at=now()+interval '1 minute' WHERE id=$1")
+                .bind(project).bind(run.id).execute(&mut *tx).await?;
+            tx.commit().await?;
             return Ok(false);
         }
         enqueue(&mut tx, &run, 1).await?;
@@ -386,7 +400,7 @@ pub(super) async fn tick(state: &AppState) -> AppResult<bool> {
             }
         }
         locked.commit().await?;
-    } else if matches!(dep.status.as_str(), "applying" | "verifying") {
+    } else if matches!(dep.status.as_str(), "applying" | "verifying" | "ready") {
         // The candidate snapshot may predate another worker committing 'applying'.
         // Under the project lock, honor its newly scheduled observation time.
         let due: bool =
@@ -597,7 +611,7 @@ async fn apply_verified_image(
                 RemoteError::Invalid => ("blocked", "El Registry no acredita un único manifiesto Linux/ARM64 para el digest autorizado."),
                 RemoteError::Rejected => ("blocked", "El lector del Registry carece de acceso."),
                 _ if dispatch => ("blocked", "El Registry no confirmó la imagen antes del envío. Reintenta cuando esté disponible."),
-                _ if timed_out => ("failed", "Venció el plazo sin verificar la imagen del Registry."),
+                _ if timed_out && dep.status != "ready" => ("failed", "Venció el plazo sin verificar la imagen del Registry."),
                 _ => (dep.status.as_str(), "Esperando el manifiesto OCI autorizado."),
             };
             return save(db, dep.id, status, message).await;
@@ -617,7 +631,7 @@ async fn apply_verified_image(
                 .bind(dep.project_id).bind(uid).execute(&mut *db).await?;
             ("verifying", UNVERIFIED)
         }
-        Ok(Observation::Inspect { pinned, version }) if !timed_out => {
+        Ok(Observation::Inspect { pinned, version }) if !timed_out || dep.status == "ready" => {
             match observer
                 .verify(&binding, &digests, &pinned, &web, &settings.health_path)
                 .await
@@ -647,6 +661,7 @@ async fn apply_verified_image(
                         "Imagen ARM64, rollout, endpoints y respuesta HTTPS verificados.",
                     )
                 }
+                Verdict::Ready(m) => ("ready", m),
                 Verdict::Pending(m) => ("verifying", m),
                 Verdict::Blocked(m) => ("blocked", m),
                 Verdict::Failed(m) => ("failed", m),
@@ -673,7 +688,7 @@ async fn apply_verified_image(
             "La identidad o versión del recurso cambió. Se requiere conciliación.",
         ),
         Err(_) if dispatch => ("applying", UNKNOWN),
-        Err(_) if !timed_out => (
+        Err(_) if !timed_out || dep.status == "ready" => (
             dep.status.as_str(),
             "Kubero no confirmó la observación. Se volverá a consultar.",
         ),

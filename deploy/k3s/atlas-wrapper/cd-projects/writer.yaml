@@ -1,0 +1,23 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: atlas-cd-image-writer
+  namespace: atlas-proyectos-production
+rules:
+  - apiGroups: ["application.kubero.dev"]
+    resources: ["kuberoapps"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: atlas-cd-image-writer
+  namespace: atlas-proyectos-production
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: atlas-cd-image-writer
+subjects:
+  - kind: ServiceAccount
+    name: atlas-cd-observer
+    namespace: atlas-wrapper

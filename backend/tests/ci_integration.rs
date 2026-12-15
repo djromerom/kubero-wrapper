@@ -1,6 +1,7 @@
 //! All external HTTP traffic is served on loopback. Never uses real GitHub / CI / NAS.
 use anyhow::{ensure, Context, Result};
 use axum::{body::{to_bytes, Body}, extract::State, http::{Request, StatusCode}, response::{IntoResponse, Response}, Router};
+use hmac::{Hmac, Mac};
 use reqwest::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -11,6 +12,8 @@ use uuid::Uuid;
 const INTERNAL_TOKEN: &str = "mock-internal-authorization-token-32-characters";
 const PUBLICATION_TOKEN: &str = "mock-isolated-publication-token-32-characters";
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NEXT_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const WEBHOOK_SECRET: &str = "synthetic-github-webhook-token-for-tests";
 #[derive(Default)]
 struct Remote {
     pipelines: Vec<Value>,
@@ -50,7 +53,7 @@ async fn mock(State(state): State<Shared>, request: Request<Body>) -> Response {
         if path == "/repos/team/app/commits" {
             let mut remote = state.lock().unwrap();
             remote.commit_reads += 1;
-            let sha = if remote.mode == "changed-before-submit" && remote.commit_reads > 1 { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } else { SHA };
+            let sha = if remote.mode == "next-revision" || (remote.mode == "changed-before-submit" && remote.commit_reads > 1) { NEXT_SHA } else { SHA };
             return json_response(json!([{"sha":sha,"commit":{"message":"fixture"}}]));
         }
     }
@@ -69,7 +72,7 @@ async fn mock(State(state): State<Shared>, request: Request<Body>) -> Response {
             let authorized: Value = authorization.json().await.unwrap();
             assert_eq!(authorized["contract_version"],2);
             assert_eq!(authorized["purpose"],"configuration");
-            assert_eq!(authorized["commit_sha"], SHA);
+            assert_eq!(authorized["commit_sha"], body["variables"]["ATLAS_COMMIT_SHA"]);
             assert_eq!(authorized["woodpecker_repo_id"],11);
             assert_eq!(authorized["event"],"manual");
             assert!(body["variables"]["ATLAS_IMAGE"].as_str().unwrap().ends_with(&format!("/{}:{}",authorized["image_repository"].as_str().unwrap(),id)));
@@ -78,7 +81,7 @@ async fn mock(State(state): State<Shared>, request: Request<Body>) -> Response {
                 remote.posts += 1;
                 remote.authorization_checks += 1;
                 let n = remote.posts;
-                let sha = if remote.mode == "mismatch" { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } else { SHA };
+                let sha = if matches!(remote.mode.as_str(), "mismatch" | "next-revision") { NEXT_SHA } else { SHA };
                 let p = json!({"id":100+n,"number":n,"author":if remote.mode=="wrong-author" {"attacker"} else {"atlas-service"},"branch":body["branch"],"commit":sha,"event":"manual",
                     "message":format!("MANUAL: {} @ {}",body["message"].as_str().unwrap(),body["branch"].as_str().unwrap()),
                     "status":if remote.mode=="failure" {"failure"} else {"pending"}});
@@ -135,6 +138,17 @@ async fn mock(State(state): State<Shared>, request: Request<Body>) -> Response {
 
 struct Server(Child);
 impl Drop for Server { fn drop(&mut self) { let _=self.0.kill(); let _=self.0.wait(); } }
+async fn query_new_publication(db: &PgPool, project: Uuid) -> Result<String> {
+    for _ in 0..120 {
+        if let Some(commit) = sqlx::query_scalar("SELECT commit_sha FROM ci_runs WHERE project_id=$1 AND commit_sha<>$2 AND status='published'")
+            .bind(project).bind(SHA).fetch_optional(db).await? {
+            return Ok(commit);
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    anyhow::bail!("GitHub push did not produce a second publication");
+}
+
 async fn wait_status(client: &Client, base: &str, token: &str, id: &str, expected: &str) -> Result<Value> {
     for _ in 0..120 {
         let value: Value = client.get(format!("{base}/projects/{id}")).bearer_auth(token).send().await?.json().await?;
@@ -257,7 +271,7 @@ async fn registration_ci_publication_and_uncertain_request_recovery() -> Result<
     let mut server = Server(Command::new(env!("CARGO_BIN_EXE_kubero-wrapper"))
         .env("DATABASE_URL",&database).env("REDIS_URL",std::env::var("ATLAS_TEST_REDIS_URL").unwrap_or_else(|_|"redis://127.0.0.1:1".into()))
         .env("HOST","127.0.0.1").env("PORT",port.to_string()).env("JWT_SECRET","ci-test-secret")
-        .env("GITHUB_API_URL",&remote_url).env("GITHUB_APP_ID","7")
+        .env("GITHUB_API_URL",&remote_url).env("GITHUB_APP_ID","7").env("GITHUB_WEBHOOK_SECRET",WEBHOOK_SECRET)
         .env("ATLAS_CI_ENABLED","true").env("ATLAS_CI_CENTRAL_READY","true").env("ATLAS_CI_MODE","central")
         .env("ATLAS_CI_ALLOW_HTTP_LOOPBACK","true").env("ATLAS_CI_POLL_SECONDS","1").env("ATLAS_CI_HTTP_TIMEOUT_SECONDS","1")
         .env("WOODPECKER_URL",&remote_url).env("WOODPECKER_TOKEN","mock-woodpecker-token")
@@ -366,10 +380,45 @@ async fn registration_ci_publication_and_uncertain_request_recovery() -> Result<
         ensure!(mismatch["ci"]["image_digest"].is_null(),"wrong commit accepted");
         ensure!(client.post(format!("{base}/projects/{mid}/ci/retry")).bearer_auth(&scenario_token).send().await?.status()==reqwest::StatusCode::CONFLICT,"uncertain run retried");
         ensure!(client.delete(format!("{base}/projects/{mid}")).bearer_auth(&scenario_token).send().await?.status()==reqwest::StatusCode::CONFLICT,"inflight run archived");
+        // The other fixtures share team/app, so limit this push to the original registration.
+        let original = Uuid::parse_str(id)?;
+        sqlx::query("UPDATE projects SET ci_managed=false WHERE user_id=ANY($1) AND id<>$2")
+            .bind(&fixture_users).bind(original).execute(&db).await?;
+        let posts_before = {
+            let mut remote = shared.lock().unwrap();
+            remote.mode = "next-revision".into();
+            remote.posts
+        };
+        let notify = |branch: &str, secret: &str| {
+            let body = json!({"ref":format!("refs/heads/{branch}"),"after":SHA,"deleted":false,
+                "repository":{"full_name":"team/app"}}).to_string();
+            let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+            mac.update(body.as_bytes());
+            client.post(format!("{base}/github/webhook"))
+                .header("x-github-event", "push")
+                .header("x-hub-signature-256", format!("sha256={:x}", mac.finalize().into_bytes()))
+                .body(body).send()
+        };
+        ensure!(notify("main", "invalid").await?.status()==reqwest::StatusCode::UNAUTHORIZED);
+        ensure!(notify("feature/untracked", WEBHOOK_SECRET).await?.status()==reqwest::StatusCode::ACCEPTED);
+        let wrong_branch: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_push_notifications WHERE project_id=$1")
+            .bind(original).fetch_one(&db).await?;
+        ensure!(wrong_branch==0,"an untracked branch scheduled a build");
+        ensure!(notify("main", WEBHOOK_SECRET).await?.status()==reqwest::StatusCode::ACCEPTED);
+        let new_run: String = query_new_publication(&db, original).await?;
+        ensure!(new_run==NEXT_SHA,"the webhook did not reconcile the current branch head");
+        ensure!(notify("main", WEBHOOK_SECRET).await?.status()==reqwest::StatusCode::ACCEPTED);
+        for _ in 0..30 {
+            let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_push_notifications WHERE project_id=$1")
+                .bind(original).fetch_one(&db).await?;
+            if pending == 0 { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        ensure!(shared.lock().unwrap().posts==posts_before+1,"duplicate push submitted another pipeline");
         let archived:Value=client.delete(format!("{base}/projects/{id}")).bearer_auth(token).send().await?.json().await?;
         ensure!(archived["deleted"]==true,"completed project not archived");
         let retained:i64=sqlx::query_scalar("SELECT count(*) FROM ci_runs WHERE project_id=$1").bind(Uuid::parse_str(id)?).fetch_one(&db).await?;
-        ensure!(retained==1,"archive erased history");
+        ensure!(retained==2,"archive erased history or a push duplicated a run");
         ensure!(shared.lock().unwrap().authorization_checks>0 && shared.lock().unwrap().registry_checks>0 && shared.lock().unwrap().publication_checks>0,"central contract or registry not checked");
         Ok(())
     }.await;

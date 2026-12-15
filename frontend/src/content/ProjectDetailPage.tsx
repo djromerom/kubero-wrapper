@@ -116,7 +116,8 @@ export default function ProjectDetailPage() {
   const message = stage.id === 'attention' ? projectMessage(project, deployment, isAdmin) : null;
   let deployMessage = 'El despliegue se inicia automáticamente al terminar la construcción.';
   if (deploymentError) deployMessage = 'No se pudo consultar el estado del despliegue.';
-  else if (stage.id === 'available') deployMessage = 'La aplicación está disponible.';
+  else if (stage.id === 'available') deployMessage = 'Atlas confirmó el acceso público a esta versión.';
+  else if (stage.id === 'ready') deployMessage = 'La aplicación está en ejecución. Atlas seguirá intentando confirmar el acceso público.';
   else if (stage.id === 'attention') deployMessage = 'Consulta el motivo indicado en el estado del proyecto.';
   else if (deployment?.cd_enabled === false) deployMessage = 'El servicio de despliegue todavía no está habilitado.';
   else if (attempt) deployMessage = 'Atlas está desplegando esta versión.';

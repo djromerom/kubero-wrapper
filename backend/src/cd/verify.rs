@@ -16,6 +16,7 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Verdict {
     Available,
+    Ready(&'static str),
     Pending(&'static str),
     Blocked(&'static str),
     Failed(&'static str),
@@ -87,7 +88,7 @@ impl Observer {
             let before = Snapshot::read(kube, b)
                 .await?
                 .proof(b, pinned, web, image)?;
-            probe(http, &web.host, path).await?;
+            let public = probe(http, &web.host, path).await;
             let after = Snapshot::read(kube, b)
                 .await?
                 .proof(b, pinned, web, image)?;
@@ -96,10 +97,14 @@ impl Observer {
                     "El rollout cambió durante la comprobación HTTP.",
                 ));
             }
-            Ok::<(), Verdict>(())
+            Ok(match public {
+                Ok(()) => Verdict::Available,
+                Err(Verdict::Pending(reason)) => Verdict::Ready(reason),
+                Err(verdict) => verdict,
+            })
         };
         match tokio::time::timeout(Duration::from_secs(30), check).await {
-            Ok(Ok(())) => Verdict::Available,
+            Ok(Ok(verdict)) => verdict,
             Ok(Err(v)) => v,
             Err(_) => Verdict::Pending("La observación superó el tiempo de espera."),
         }

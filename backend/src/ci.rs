@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
+
+pub(crate) mod push;
 use crate::{auth::AuthUser, ci_clients::{CiConfig, Pipeline, RemoteError}, error::{AppError, AppResult}, github, models::{Project, ProjectResponse}, routes::AppState};
 
 #[derive(Debug, Serialize, FromRow, Clone)]
@@ -153,6 +155,9 @@ pub fn start_worker(state: AppState) {
     if state.ci_clients.is_none() { return; }
     tokio::spawn(async move {
         loop {
+            if push::queue_latest(&state).await.is_err() {
+                tracing::warn!("CI could not process a GitHub notification; will retry");
+            }
             if tick(&state).await.is_err() {
                 // Do not serialize database errors: they can contain application data.
                 tracing::warn!("CI worker could not persist or process a run; it will retry");

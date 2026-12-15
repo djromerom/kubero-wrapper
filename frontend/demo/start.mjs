@@ -11,7 +11,7 @@ const samples = [
   ['cronometro', 'Cronómetro', 'laboratorio/cronometro', 'Reloj y cronómetro para prácticas de laboratorio.', 'published', 'available', 0.42],
   ['mapa-aulas', 'Mapa de aulas', 'campus/mapa-aulas', 'Mapa interactivo para ubicar salones y laboratorios.', 'published', 'available', 1.6],
   ['archivo-video', 'Archivo de video', 'campus/archivo-video', 'Consulta de grabaciones para seminarios académicos.', 'published', 'available', 18.4],
-  ['citas-lab', 'Citas del laboratorio', 'laboratorio/citas-lab', 'Reserva de equipos y turnos para prácticas.', 'published', 'verifying', 0.86],
+  ['citas-lab', 'Citas del laboratorio', 'laboratorio/citas-lab', 'Reserva de equipos y turnos para prácticas.', 'published', 'ready', 0.86],
   ['inventario', 'Inventario del taller', 'taller/inventario', 'Control de equipos y suministros del taller.', 'published', 'applying', 0.24],
   ['observatorio', 'Observatorio de movilidad', 'campus/observatorio', 'Indicadores de movilidad y acceso al campus.', 'running', null, null],
   ['agenda', 'Agenda académica', 'campus/agenda', 'Calendario de tutorías y actividades académicas.', 'queued', null, null],
@@ -34,7 +34,8 @@ const ciMessages = {
 };
 const cdMessages = {
   available: 'Atlas verificó el despliegue y recibió una respuesta HTTPS válida.',
-  verifying: 'El pod está listo. Atlas está verificando el HTTPS público.',
+  verifying: 'Atlas está comprobando el despliegue.',
+  ready: 'La aplicación corre en K3s. Atlas sigue comprobando el HTTPS público.',
   applying: 'Kubero está desplegando la imagen en K3s.',
   queued: 'Atlas puso en cola el despliegue de la misma imagen.',
   failed: 'La sonda HTTPS agotó su tiempo de espera.',
@@ -47,7 +48,7 @@ function phases(project) {
     const elapsed = Date.now() - project.cdRetryAt;
     if (elapsed < 1300) return { ci: 'published', cd: 'queued' };
     if (elapsed < 2700) return { ci: 'published', cd: 'applying' };
-    if (elapsed < 4200) return { ci: 'published', cd: 'verifying' };
+    if (elapsed < 4200) return { ci: 'published', cd: 'ready' };
     return { ci: 'published', cd: 'available' };
   }
   if (!project.dynamic) return { ci: project.ci, cd: project.cd };
@@ -57,7 +58,7 @@ function phases(project) {
   if (project.repo.endsWith('/sin-servidor') || project.ci === 'failed') return { ci: 'failed', cd: null };
   if (elapsed < 5700) return { ci: 'published', cd: null };
   if (elapsed < 7600) return { ci: 'published', cd: 'applying' };
-  if (elapsed < 9500) return { ci: 'published', cd: 'verifying' };
+  if (elapsed < 9500) return { ci: 'published', cd: 'ready' };
   return { ci: 'published', cd: 'available' };
 }
 
@@ -250,7 +251,7 @@ async function handle(req, res, next) {
       }
       if (action === '/runtime-logs') {
         const state = data.deployment.deployment?.status;
-        if (state !== 'available' && state !== 'verifying') return json(res, []);
+        if (!['available', 'verifying', 'ready'].includes(state)) return json(res, []);
         return json(res, [{
           pod: project.id + '-web-demo', container: 'web',
           logs: ['Arranque de ' + project.name + ' (simulación)', 'Servidor HTTP escuchando en 0.0.0.0:3000', 'GET /health 200'].join('\n'),

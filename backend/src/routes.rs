@@ -84,6 +84,8 @@ pub fn create_router(state: AppState) -> Router {
 
     let webhook_routes = Router::new()
         .route("/api/webhook/:project_id", post(cd_unavailable))
+        .route("/api/github/webhook", post(ci::push::receive)
+            .layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)))
         .route("/api/internal/ci/runs/:id/authorization", get(ci::authorization));
 
     Router::new()
@@ -388,7 +390,7 @@ async fn request_project_deletion(state: &AppState, id: Uuid, user: &AuthUser) -
     sqlx::query("UPDATE ci_runs SET status='cancelled',completed_at=NOW(),updated_at=NOW(),lease_id=NULL,lease_until=NULL WHERE project_id=$1 AND completed_at IS NULL")
         .bind(id).execute(&mut *tx).await?;
     sqlx::query("UPDATE cd_deployments SET status='superseded',message='Proyecto archivado.',updated_at=now()
-        WHERE project_id=$1 AND status IN ('queued','applying','verifying')")
+        WHERE project_id=$1 AND status IN ('queued','applying','verifying','ready')")
         .bind(id).execute(&mut *tx).await?;
     sqlx::query("UPDATE projects SET status='deleted',updated_at=NOW() WHERE id=$1")
         .bind(id).execute(&mut *tx).await?;

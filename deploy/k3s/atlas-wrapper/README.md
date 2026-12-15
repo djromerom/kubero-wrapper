@@ -113,7 +113,7 @@ El operador confirmó HTTP 200 al listar pipelines con la cuenta de Kubero `atla
 
 ## Validación sin desplegar
 
-La identidad de observación CD y el RBAC del namespace piloto se preparan por separado. [Instalación controlada del observador](observer/README.md)
+La identidad de observación CD y el RBAC del namespace piloto se preparan por separado. [Instalación controlada del observador](observer/README.md). Para registros y actualizaciones por push, ver [despliegue automático en el namespace dedicado](cd-projects/README.md).
 
 Desde la raíz del repositorio, con dependencias de `scripts` instaladas:
 

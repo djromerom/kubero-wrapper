@@ -17,15 +17,19 @@ pub struct Config {
     pub github_client_id: String,
     pub github_client_secret: String,
     pub github_callback_url: String,
+    pub github_webhook_secret: String,
 }
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let ci = crate::ci_clients::CiConfig::from_env()?;
-        let mut cd = crate::cd::CdConfig::from_env();
+        let mut cd = crate::cd::CdConfig::from_env()?;
         cd.pilot = crate::cd::pilot::Pilot::from_env(&cd, &ci)?;
+        let github_webhook_secret = secret("GITHUB_WEBHOOK_SECRET")?;
+        anyhow::ensure!(github_webhook_secret.is_empty() || github_webhook_secret.len() >= 32,
+            "GITHUB_WEBHOOK_SECRET necesita al menos 32 bytes");
         Ok(Self {
-            cd, ci,
+            cd, ci, github_webhook_secret,
             github_api_url: env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".into()).trim_end_matches('/').into(),
             database_url: env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/kubero_wrapper".into()),

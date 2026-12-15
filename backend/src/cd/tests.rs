@@ -477,7 +477,7 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
         ..Default::default()
     };
 
-    let [failed, unverified, unpinnable, success] = [1, 2, 3, 4].map(|number| {
+    let [failed, unverified, unpinnable, success, revision] = [1, 2, 3, 4, 5].map(|number| {
         let mut run = fixture_run(&config.ci, project);
         run.status = "running".into();
         run.completed_at = None;
@@ -485,19 +485,23 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
         run.image_reference = None;
         run.pipeline_id = Some(100 + number);
         run.pipeline_number = Some(number);
+        if number == 5 {
+            run.commit_sha = "b".repeat(40);
+        }
         run
     });
-    let routes = [&failed, &unverified, &unpinnable, &success].map(|run| {
+    let routes = [&failed, &unverified, &unpinnable, &success, &revision].map(|run| {
         let path = format!("/api/repos/1/pipelines/{}", run.pipeline_number.unwrap());
         let body = json!({"id":run.pipeline_id,"number":run.pipeline_number,
-            "author":"atlas-service","commit":SHA,"branch":"main","event":"manual",
+            "author":"atlas-service","commit":run.commit_sha,"branch":"main","event":"manual",
             "message":format!("MANUAL: atlas:{} @ main",run.id),
             "status":if run.id == failed.id { "failure" } else { "success" }});
         (path, body)
     });
     let mut assets = Vec::new();
     let mut expected_digest = String::new();
-    for (run, architecture) in [(&unverified, "amd64"), (&unpinnable, "arm64"), (&success, "arm64")] {
+    let mut revision_digest = String::new();
+    for (run, architecture) in [(&unverified, "amd64"), (&unpinnable, "arm64"), (&success, "arm64"), (&revision, "arm64")] {
         let blob = json!({"os":"linux","architecture":architecture}).to_string();
         let blob_digest = digest(blob.as_bytes());
         let mut manifest = json!({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
@@ -505,6 +509,7 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
         if run.id != unpinnable.id {
             manifest["layers"] = json!([]);
         }
+        manifest["annotations"] = json!({"org.opencontainers.image.revision": run.commit_sha});
         let manifest = manifest.to_string();
         let manifest_digest = digest(manifest.as_bytes());
         let base = format!("/v2/{}", run.image_repository.as_deref().unwrap());
@@ -515,6 +520,8 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
         }
         if run.id == success.id {
             expected_digest = manifest_digest;
+        } else if run.id == revision.id {
+            revision_digest = manifest_digest;
         }
     }
     let accesses = Arc::new(Mutex::new(Vec::new()));
@@ -623,6 +630,37 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
     state.config.cd.ci_project = Some(other);
     assert!(!tick(&state).await.unwrap());
     assert_eq!(call(&state, other, owner, "developer", true).await.0, StatusCode::CONFLICT);
+
+    state.config.cd.ci_project = None;
+    state.config.cd.all_projects = true;
+    state.cd_observer = Some(Arc::new(verify::Observer::Simulated(
+        Verdict::Available,
+        Some(RegistryReader::new(&state.config.ci).unwrap()),
+    )));
+    sqlx::query("UPDATE cd_deployments SET next_poll_at=now() WHERE ci_run_id=$1")
+        .bind(success.id).execute(&db).await.unwrap();
+    tick(&state).await.unwrap();
+    let first = call(&state, project, owner, "developer", false).await.1;
+    let domain = first["domain"].as_str().unwrap();
+    assert_eq!(first["deployment"]["status"], "available");
+
+    sqlx::query("UPDATE projects SET source_commit=$2 WHERE id=$1")
+        .bind(project).bind(&revision.commit_sha).execute(&db).await.unwrap();
+    insert_run(&db, &revision).await;
+    ci::tick(&state).await.unwrap();
+    assert!(tick(&state).await.unwrap()); // enqueue the new publication
+    assert!(tick(&state).await.unwrap()); // update the existing KuberoApp
+    sqlx::query("UPDATE cd_deployments SET next_poll_at=now() WHERE ci_run_id=$1")
+        .bind(revision.id).execute(&db).await.unwrap();
+    tick(&state).await.unwrap();
+    let second = call(&state, project, owner, "developer", false).await.1;
+    assert_eq!(second["domain"], domain);
+    assert_eq!(second["deployment"]["status"], "available");
+    assert_eq!(second["deployment"]["image_digest"], revision_digest);
+    assert_ne!(second["deployment"]["image_digest"], first["deployment"]["image_digest"]);
+    assert_eq!(second["deployment"]["commit_sha"], revision.commit_sha);
+    let kubero = remote.lock().unwrap();
+    assert_eq!((kubero.posts, kubero.puts), (1, 1));
     server.abort();
 }
 
@@ -944,6 +982,23 @@ async fn exercise_pilot_update(db: sqlx::PgPool, update: PilotUpdate) {
     assert_eq!(summary["deployment"]["status"], "verifying");
     assert!(summary["domain"].is_null());
     state.cd_observer = Some(Arc::new(verify::Observer::Simulated(
+        Verdict::Ready("TLS pendiente."),
+        Some(registry_reader.clone()),
+    )));
+    poll().await.unwrap();
+    tick(&state).await.unwrap();
+    let summary = call(&state, project, admin, "admin", false).await.1;
+    assert_eq!(summary["deployment"]["status"], "ready");
+    assert!(summary["domain"].is_null());
+    sqlx::query("UPDATE cd_deployments SET started_at=now()-interval '12 minutes' WHERE project_id=$1")
+        .bind(project).execute(&db).await.unwrap();
+    poll().await.unwrap();
+    tick(&state).await.unwrap();
+    let summary = call(&state, project, admin, "admin", false).await.1;
+    assert_eq!(summary["deployment"]["status"], "ready");
+    assert!(summary["domain"].is_null());
+
+    state.cd_observer = Some(Arc::new(verify::Observer::Simulated(
         Verdict::Available,
         Some(registry_reader),
     )));
@@ -1033,5 +1088,5 @@ async fn rollback_older_migrator_reads_previous_ledger_and_live_tables(db: sqlx:
     let (old,live,same):(i64,i64,bool)=sqlx::query_as("SELECT (SELECT max(version) FROM _sqlx_migrations),
         (SELECT max(version) FROM public._sqlx_migrations), 'projects'::regclass='public.projects'::regclass")
         .fetch_one(&mut *conn).await.unwrap();
-    assert_eq!((old, live, same), (14, 16, true));
+    assert_eq!((old, live, same), (14, 17, true));
 }

@@ -589,6 +589,55 @@ pub(crate) mod cd {
         }
     }
 
+    fn image_patch(current: &Application, spec: &Value) -> Value {
+        json!([
+            {"op":"test","path":"/metadata/uid","value":current.uid()},
+            {"op":"test","path":"/metadata/resourceVersion","value":current.version()},
+            {"op":"replace","path":"/spec/image/repository","value":spec["image"]["repository"]},
+            {"op":"replace","path":"/spec/image/tag","value":spec["image"]["tag"]}
+        ])
+    }
+
+    async fn patch_published_image(
+        target: &AppTarget<'_>,
+        current: &Application,
+        spec: &Value,
+    ) -> AppResult<Application> {
+        let namespace = format!("{}-{}", target.pipeline, target.phase);
+        let path = format!("/apis/application.kubero.dev/v1alpha1/namespaces/{namespace}/kuberoapps/{}", target.name);
+        let request = axum::http::Request::patch(path)
+            .header("content-type", "application/json-patch+json")
+            .body(serde_json::to_vec(&image_patch(current, spec)).map_err(|_| invalid_response())?)
+            .map_err(|_| invalid_target())?;
+        let kube = kube::Client::try_from(kube::Config::incluster().map_err(|_| unavailable())?)
+            .map_err(|_| unavailable())?;
+        let raw: Value = tokio::time::timeout(Duration::from_secs(10), kube.request(request))
+            .await.map_err(|_| unavailable())?
+            .map_err(|error| match error {
+                kube::Error::Api(e) if matches!(e.code, 401 | 403) => AppError::Forbidden,
+                kube::Error::Api(e) if matches!(e.code, 404 | 409 | 422) => conflict(),
+                _ => unavailable(),
+            })?;
+        let updated = target.validate_resource(raw)?;
+        if updated.uid() != current.uid() || updated.version() == current.version() || updated.0["spec"] != *spec {
+            return Err(conflict());
+        }
+        Ok(updated)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn published_revision_patch_preserves_metadata_and_public_route() {
+        let current = Application(json!({"metadata":{"uid":"old-app","resourceVersion":"7","finalizers":["helm"]}}));
+        let desired = json!({"image":{"repository":"atlas/app","tag":"next"},"ingress":{"enabled":true}});
+        let patch = image_patch(&current, &desired);
+        assert_eq!(patch[0], json!({"op":"test","path":"/metadata/uid","value":"old-app"}));
+        assert_eq!(patch[1], json!({"op":"test","path":"/metadata/resourceVersion","value":"7"}));
+        assert_eq!(patch[2]["path"], "/spec/image/repository");
+        assert_eq!(patch[3]["path"], "/spec/image/tag");
+        assert_eq!(patch.as_array().unwrap().len(), 4);
+    }
+
     impl KuberoClient {
         pub async fn pipeline_exists(&self, name: &str) -> AppResult<bool> {
             if !label(name) {
@@ -778,8 +827,8 @@ pub(crate) mod cd {
             let mut observed = self.read_application(target).await;
             // v3.1.1 may return an empty GET until the operator has set app.status.
             // Only poll reads after this POST. A foreign UID/spec is never accepted.
-            if pilot {
-                for _ in 0..4 {
+            if pilot || matches!(image, Image::Published { .. }) {
+                for _ in 0..12 {
                     if !matches!(
                         observed,
                         Err(AppError::NotFound | AppError::ServiceUnavailable(_))
@@ -858,17 +907,23 @@ pub(crate) mod cd {
                 let raw = self.replace_pilot_image(&current.0, &spec["image"]).await?;
                 return target.validate_resource(raw);
             }
-            if meta["labels"] != json!({"manager":"kubero"})
-                || ["annotations", "finalizers", "ownerReferences"]
-                    .iter()
-                    .any(|k| {
-                        meta.get(*k).is_some_and(|v| {
-                            !(v.is_null()
-                                || v.as_object().is_some_and(|o| o.is_empty())
-                                || v.as_array().is_some_and(|a| a.is_empty()))
-                        })
+            let preserve_metadata = meta["labels"] != json!({"manager":"kubero"})
+                || ["annotations", "finalizers", "ownerReferences"].iter().any(|key| {
+                    meta.get(*key).is_some_and(|v| {
+                        !(v.is_null() || v.as_object().is_some_and(|o| o.is_empty())
+                            || v.as_array().is_some_and(|a| a.is_empty()))
                     })
-            {
+                });
+            if preserve_metadata && matches!(image, Image::Published { .. }) {
+                let Some(web) = web.filter(|web| web.matches(&current.0["spec"])) else {
+                    return Err(conflict());
+                };
+                web.check_target(target)?;
+                // Kubero's PUT reconstructs the CR and would discard Helm's finalizer.
+                // A bound application update only touches the two image fields.
+                return patch_published_image(target, &current, &spec).await;
+            }
+            if preserve_metadata {
                 return Err(conflict());
             }
             self.request(Method::PUT, &format!("{path}/{version}"), Some(&spec))

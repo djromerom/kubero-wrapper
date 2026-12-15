@@ -67,6 +67,9 @@ spec:
             - name: GITHUB_CLIENT_SECRET
               valueFrom:
                 secretKeyRef: {name: atlas-github, key: GITHUB_CLIENT_SECRET, optional: true}
+            - name: GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef: {name: atlas-github, key: GITHUB_WEBHOOK_SECRET, optional: true}
             - name: KUBERO_USERNAME
               valueFrom:
                 secretKeyRef: {name: atlas-kubero, key: KUBERO_USERNAME, optional: true}

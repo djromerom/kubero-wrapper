@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 [[ $EUID == 0 && $(hostname -s) == k3s-atlas && $(uname -m) == aarch64 ]]
 cd -- "$(dirname -- "$0")"
-for command in systemctl systemd-analyze python3 git curl docker skopeo k3s; do
+for command in systemctl systemd-analyze python3 git tar curl docker skopeo k3s; do
   command -v "$command" >/dev/null
 done
 systemctl is-active --quiet k3s

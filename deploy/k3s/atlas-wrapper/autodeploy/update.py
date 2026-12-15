@@ -9,6 +9,7 @@ import platform
 import re
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 
 
@@ -134,30 +135,16 @@ def source_archive(revision, path):
     return git("-c", "core.autocrlf=false", "archive", "--format=tar", revision, path, timeout=90)
 
 
-def build_context(revision, component):
-    source = source_archive(revision, component)
-    data = io.BytesIO()
-    with tarfile.open(fileobj=io.BytesIO(source), mode="r:") as archive, \
-            tarfile.open(fileobj=data, mode="w") as context:
-        for member in archive:
-            if member.name == component:
-                continue
-            content = archive.extractfile(member) if member.isfile() else None
-            member.name = member.name.removeprefix(component + "/")
-            member.pax_headers.pop("path", None)
-            context.addfile(member, content)
-    return data.getvalue()
-
-
 def build(component, revision):
     registry = IMAGES[component]
     tag = f"{registry}:git-{revision}"
-    archive = build_context(revision, component)
-    run(
-        "docker", "build", "--platform", "linux/arm64", "--label",
-        f"org.opencontainers.image.revision={revision}", "--tag", tag, "-",
-        capture=False, data=archive, timeout=1800,
-    )
+    with tempfile.TemporaryDirectory(prefix="build-", dir=STATE) as work:
+        run("tar", "-xf", "-", "-C", work, data=source_archive(revision, component))
+        run(
+            "docker", "build", "--platform", "linux/arm64", "--label",
+            f"org.opencontainers.image.revision={revision}", "--tag", tag, str(Path(work) / component),
+            capture=False, timeout=1800,
+        )
     smoke = frontend_artifact(tag) if component == "frontend" else {}
     output = run("docker", "push", tag, timeout=300).decode()
     digest, = re.findall(rf"\bdigest: ({DIGEST})\b", output)

@@ -1090,5 +1090,6 @@ async fn rollback_older_migrator_reads_previous_ledger_and_live_tables(db: sqlx:
     let (old,live,same):(i64,i64,bool)=sqlx::query_as("SELECT (SELECT max(version) FROM _sqlx_migrations),
         (SELECT max(version) FROM public._sqlx_migrations), 'projects'::regclass='public.projects'::regclass")
         .fetch_one(&mut *conn).await.unwrap();
-    assert_eq!((old, live, same), (14, 17, true));
+    let latest = all.iter().map(|m| m.version).max().unwrap();
+    assert_eq!((old, live, same), (14, latest, true));
 }

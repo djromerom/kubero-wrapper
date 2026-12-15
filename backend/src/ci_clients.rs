@@ -25,6 +25,11 @@ pub struct CiConfig {
     /// Endpoint of the Woodpecker configuration extension. When set in central mode, Atlas
     /// activates registered repositories in Woodpecker and binds them to this extension.
     pub config_extension_url: String,
+    /// `owner/name` of the single Woodpecker repository that builds every project. When set,
+    /// student repositories are never activated: the pipeline downloads their source with a
+    /// short-lived, read-only GitHub App installation token.
+    pub builder_repository: String,
+    pub builder_branch: String,
     pub allow_http_loopback: bool,
     pub timeout_seconds: u64,
     pub poll_seconds: u64,
@@ -57,6 +62,8 @@ impl CiConfig {
             publication_token: crate::config::secret("ATLAS_CI_PUBLICATION_TOKEN")?,
             test_repository: value("ATLAS_CI_TEST_REPOSITORY"),
             config_extension_url: value("ATLAS_CI_CONFIG_EXTENSION_URL"),
+            builder_repository: value("ATLAS_CI_BUILDER_REPOSITORY"),
+            builder_branch: env::var("ATLAS_CI_BUILDER_BRANCH").unwrap_or_else(|_| "main".into()),
             allow_http_loopback: value("ATLAS_CI_ALLOW_HTTP_LOOPBACK") == "true",
             timeout_seconds: value("ATLAS_CI_HTTP_TIMEOUT_SECONDS").parse().unwrap_or(15).clamp(1, 60),
             poll_seconds: value("ATLAS_CI_POLL_SECONDS").parse().unwrap_or(5).clamp(1, 300),
@@ -206,6 +213,12 @@ impl CiClients {
             "ATLAS_CI_AUTHORIZATION_TOKEN debe contener al menos 32 caracteres");
         anyhow::ensure!(config.mode != "central" || (config.publication_token.len() >= 32 && config.publication_token != config.authorization_token),
             "ATLAS_CI_PUBLICATION_TOKEN debe tener al menos 32 caracteres y ser distinto del token de configuración");
+        if !config.builder_repository.is_empty() {
+            anyhow::ensure!(valid_github_name(&config.builder_repository),
+                "ATLAS_CI_BUILDER_REPOSITORY debe ser owner/nombre");
+            anyhow::ensure!(!config.builder_branch.is_empty() && !config.builder_branch.contains(".."),
+                "ATLAS_CI_BUILDER_BRANCH no válida");
+        }
         if !config.config_extension_url.is_empty() {
             extension_endpoint(&config.config_extension_url).map_err(anyhow::Error::msg)?;
         }
@@ -387,7 +400,7 @@ mod tests {
             woodpecker_token:"test-token".into(), expected_author:"atlas-service".into(), registry_url:base.into(), registry_namespace:"atlas".into(),
             registry_user:String::new(), registry_password:String::new(), registry_token:String::new(),
             registry_ca_file:String::new(), authorization_token:"a".repeat(32), publication_token:"b".repeat(32), test_repository:String::new(),
-            config_extension_url:String::new(), allow_http_loopback:true, timeout_seconds:1, poll_seconds:1, run_timeout_seconds:60 }
+            config_extension_url:String::new(), builder_repository:String::new(), builder_branch:"main".into(), allow_http_loopback:true, timeout_seconds:1, poll_seconds:1, run_timeout_seconds:60 }
     }
     #[test]
     fn integration_configuration_fails_closed() {

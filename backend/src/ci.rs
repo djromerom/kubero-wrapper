@@ -6,6 +6,7 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 pub(crate) mod push;
+pub(crate) mod source;
 use crate::{auth::AuthUser, ci_clients::{CiConfig, Pipeline, RemoteError}, error::{AppError, AppResult}, github, models::{Project, ProjectResponse}, routes::AppState};
 
 #[derive(Debug, Serialize, FromRow, Clone)]
@@ -40,6 +41,19 @@ pub struct CiRun {
     pub authorization_expires_at: Option<DateTime<Utc>>,
     #[serde(skip)]
     pub lease_id: Option<Uuid>,
+    /// Woodpecker repository that runs the pipeline when it is not the project's own
+    /// repository (central builder). `None` for runs built from the project repository.
+    #[serde(skip)]
+    pub ci_repo: Option<String>,
+    #[serde(skip)]
+    pub ci_branch: Option<String>,
+}
+
+impl CiRun {
+    /// Branch of the Woodpecker repository the pipeline runs on.
+    pub fn pipeline_branch(&self) -> &str { self.ci_branch.as_deref().unwrap_or(&self.branch) }
+    pub fn uses_builder(&self) -> bool { self.ci_repo.is_some() }
+    fn expected_message(&self) -> String { format!("MANUAL: atlas:{} @ {}", self.id, self.pipeline_branch()) }
 }
 
 /// Called inside the same transaction as project creation / explicit retry.
@@ -105,7 +119,8 @@ pub async fn authorization(State(state): State<AppState>, Path(id): Path<String>
     let purpose = query.purpose.as_deref().unwrap_or("configuration");
     let expected = match purpose {
         "configuration" => &config.authorization_token,
-        "publication" => &config.publication_token,
+        // The isolated step that downloads the source runs with the publisher's credential.
+        "publication" | "source" => &config.publication_token,
         _ => return Err(AppError::Unauthorized),
     };
     let supplied = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
@@ -127,9 +142,19 @@ pub async fn authorization(State(state): State<AppState>, Path(id): Path<String>
     if !(active || (purpose == "configuration" && run.status == "submitting"))
         || run.completed_at.is_some() || !valid_window || !context_matches(&run, config)
         || !run.woodpecker_repo_id.is_some_and(|id| id > 0)
-        || (purpose == "publication" && (!run.pipeline_id.is_some_and(|id| id > 0) || !run.pipeline_number.is_some_and(|id| id > 0)))
+        || (purpose != "configuration" && (!run.pipeline_id.is_some_and(|id| id > 0) || !run.pipeline_number.is_some_and(|id| id > 0)))
+        || (purpose == "source" && !run.uses_builder())
         || run.image_tag != run.id.to_string() || run.platform != "linux/arm64" {
         return Err(AppError::Conflict("La ejecución no autoriza una construcción o publicación.".into()));
+    }
+    if purpose == "source" {
+        let token = source::installation_token(&state, &run.repo_url).await
+            .map_err(|_| AppError::ServiceUnavailable("No se pudo obtener acceso de lectura al repositorio.".into()))?;
+        return Ok(([ ("cache-control", "no-store") ], Json(json!({
+            "contract_version":2, "purpose":purpose, "run_id":run.id,
+            "repo_url":run.repo_url, "commit_sha":run.commit_sha,
+            "token":token.token, "token_expires_at":token.expires_at,
+        }))));
     }
     Ok(([ ("cache-control", "no-store") ], Json(json!({
         "contract_version":2, "purpose":purpose, "run_id":run.id, "project_id":run.project_id,
@@ -137,7 +162,9 @@ pub async fn authorization(State(state): State<AppState>, Path(id): Path<String>
         "woodpecker_repo_id":run.woodpecker_repo_id, "pipeline_id":run.pipeline_id,
         "pipeline_number":run.pipeline_number, "event":"manual",
         "expected_author":run.expected_author, "woodpecker_url":run.woodpecker_url,
-        "expected_message":format!("MANUAL: atlas:{} @ {}",run.id,run.branch),
+        "ci_repo_url":run.ci_repo.as_ref().map(|r| format!("https://github.com/{r}")).unwrap_or_else(|| run.repo_url.clone()),
+        "ci_branch":run.pipeline_branch(),
+        "expected_message":run.expected_message(),
         "registry":run.registry_url, "image_repository":run.image_repository,
         "image_tag":run.image_tag, "platform":run.platform,
         "expires_at":run.authorization_expires_at
@@ -188,9 +215,12 @@ async fn save(state: &AppState, run: &CiRun, status: &str, message: Option<&str>
 }
 
 fn matching(run: &CiRun, p: &Pipeline) -> bool {
+    // With the central builder the pipeline commit is the builder's; the project commit is
+    // enforced by the source step, which downloads exactly `run.commit_sha`.
     p.id > 0 && p.number > 0 && Some(p.repo_id) == run.woodpecker_repo_id
-        && p.commit == run.commit_sha && p.branch == run.branch && p.event == "manual"
-        && p.message == format!("MANUAL: atlas:{} @ {}", run.id, run.branch)
+        && (run.uses_builder() || p.commit == run.commit_sha)
+        && p.branch == run.pipeline_branch() && p.event == "manual"
+        && p.message == run.expected_message()
         && run.pipeline_id.is_none_or(|id| id == p.id)
         && run.pipeline_number.is_none_or(|number| number == p.number)
 }
@@ -218,20 +248,22 @@ async fn process(state: &AppState, mut run: CiRun) -> AppResult<()> {
             Ok(_) => return save(state,&run,"failed",Some("La rama cambió desde el registro. Solicita construir su versión actual."),true).await,
             Err(_) => return save(state,&run,"blocked",Some("No se pudo revalidar el acceso a GitHub. Revisa la cuenta vinculada y los permisos."),false).await,
         }
-        let name = run.repo_url.strip_prefix("https://github.com/").unwrap_or("");
-        let repo = match clients.repository(name).await {
+        let builder = (!config.builder_repository.is_empty()).then(|| config.builder_repository.clone());
+        let name = builder.clone().unwrap_or_else(|| run.repo_url.strip_prefix("https://github.com/").unwrap_or("").into());
+        let ci_branch = builder.as_ref().map(|_| config.builder_branch.clone());
+        let repo = match clients.repository(&name).await {
             Ok(repo) => repo,
             Err(e) => return save(state,&run,"blocked",Some(e.message()),false).await,
         };
         let repository = clients.image_repository(run.project_id);
         // Persist intent BEFORE POST. Crash or lost response => reconcile only, never blind resubmit.
-        let updated = sqlx::query("UPDATE ci_runs SET status='submitting',woodpecker_repo_id=$3,image_repository=$4,submitted_at=NOW(),updated_at=NOW(),woodpecker_url=$5,registry_url=$6,expected_author=$7,authorization_expires_at=NOW()+($8 * interval '1 second') WHERE id=$1 AND lease_id=$2")
+        let updated = sqlx::query("UPDATE ci_runs SET status='submitting',woodpecker_repo_id=$3,image_repository=$4,submitted_at=NOW(),updated_at=NOW(),woodpecker_url=$5,registry_url=$6,expected_author=$7,authorization_expires_at=NOW()+($8 * interval '1 second'),ci_repo=$9,ci_branch=$10 WHERE id=$1 AND lease_id=$2")
             .bind(run.id).bind(run.lease_id).bind(repo.id).bind(&repository)
             .bind(&config.woodpecker_url).bind(&config.registry_url).bind(&config.expected_author)
-            .bind(config.run_timeout_seconds).execute(&state.db).await?;
+            .bind(config.run_timeout_seconds).bind(&builder).bind(&ci_branch).execute(&state.db).await?;
         if updated.rows_affected() == 0 { return Ok(()); }
         run = sqlx::query_as("SELECT * FROM ci_runs WHERE id=$1").bind(run.id).fetch_one(&state.db).await?;
-        match clients.trigger(repo.id, &run.branch, run.id, &run.commit_sha, run.image_repository.as_deref().unwrap()).await {
+        match clients.trigger(repo.id, run.pipeline_branch(), run.id, &run.commit_sha, run.image_repository.as_deref().unwrap()).await {
             Ok(p) => return accept_pipeline(state,&run,p).await,
             // Even 5xx/invalid responses can follow a successful side effect.
             Err(_) => return save(state,&run,"submission_unknown",Some("Confirmando si Woodpecker recibió la solicitud; no se enviará otra."),false).await,
@@ -241,7 +273,7 @@ async fn process(state: &AppState, mut run: CiRun) -> AppResult<()> {
         let Some(repo) = run.woodpecker_repo_id else {
             return save(state,&run,"submission_unknown",Some("Falta la identidad de Woodpecker. Requiere revisión del operador."),false).await;
         };
-        return match clients.find_pipeline(repo, &run.branch, run.id).await {
+        return match clients.find_pipeline(repo, run.pipeline_branch(), run.id).await {
             Ok(Some(p)) => accept_pipeline(state,&run,p).await,
             Ok(None) => save(state,&run,"submission_unknown",Some(if timed_out {
                 "No se confirmó la ejecución. El operador debe conciliar la solicitud; no es seguro repetirla."
@@ -290,4 +322,53 @@ async fn accept_pipeline(state: &AppState, run: &CiRun, pipeline: Pipeline) -> A
     save(state,run,status,if terminal { Some("La construcción no terminó correctamente. Consulta la ejecución de CI.") }
         else if timeout { Some("CI superó el plazo. Atlas seguirá comprobando la ejecución antes de permitir otra.") }
         else { None },terminal).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(builder: bool) -> CiRun {
+        let now = Utc::now();
+        CiRun {
+            id: Uuid::new_v4(), project_id: Uuid::new_v4(),
+            repo_url: "https://github.com/student/app".into(), branch: "dev".into(),
+            commit_sha: "a".repeat(40), status: "submitting".into(), mode: "central".into(),
+            woodpecker_repo_id: Some(9), pipeline_id: None, pipeline_number: None,
+            image_repository: None, image_tag: String::new(), image_digest: None, image_reference: None,
+            platform: "linux/arm64".into(), message: None, submitted_at: Some(now), completed_at: None,
+            created_at: now, updated_at: now, woodpecker_url: None, registry_url: None,
+            expected_author: None, authorization_expires_at: None, lease_id: None,
+            ci_repo: builder.then(|| "atlas/constructor".into()),
+            ci_branch: builder.then(|| "main".into()),
+        }
+    }
+
+    fn pipeline(run: &CiRun, branch: &str, commit: &str) -> Pipeline {
+        Pipeline { id: 5, number: 3, repo_id: 9, author: "atlas".into(), commit: commit.into(),
+            branch: branch.into(), event: "manual".into(), status: "running".into(),
+            message: format!("MANUAL: atlas:{} @ {branch}", run.id) }
+    }
+
+    #[test]
+    fn repository_runs_keep_matching_the_project_commit_and_branch() {
+        let r = run(false);
+        assert!(matching(&r, &pipeline(&r, "dev", &r.commit_sha)));
+        assert!(!matching(&r, &pipeline(&r, "dev", &"b".repeat(40))));
+        assert!(!matching(&r, &pipeline(&r, "main", &r.commit_sha)));
+    }
+
+    #[test]
+    fn builder_runs_match_the_builder_branch_not_the_project_commit() {
+        let r = run(true);
+        assert_eq!(r.pipeline_branch(), "main");
+        assert!(matching(&r, &pipeline(&r, "main", &"b".repeat(40))));
+        assert!(!matching(&r, &pipeline(&r, "dev", &r.commit_sha)), "project branch is not the builder's");
+        let mut other_repo = pipeline(&r, "main", &"b".repeat(40));
+        other_repo.repo_id = 10;
+        assert!(!matching(&r, &other_repo));
+        let mut other_run = pipeline(&r, "main", &"b".repeat(40));
+        other_run.message = format!("MANUAL: atlas:{} @ main", Uuid::new_v4());
+        assert!(!matching(&r, &other_run));
+    }
 }

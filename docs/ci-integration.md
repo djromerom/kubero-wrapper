@@ -67,6 +67,9 @@ publicada.
 | `ATLAS_CI_HTTP_TIMEOUT_SECONDS` | 15 (1–60). |
 | `ATLAS_CI_POLL_SECONDS` | 5 (1–300). |
 | `ATLAS_CI_RUN_TIMEOUT_SECONDS` | 3600 (60–86400); también limita la autorización de publicar. |
+| `ATLAS_CI_BUILDER_REPOSITORY` | `owner/nombre` del único repositorio de Woodpecker que construye todos los proyectos (constructor central). Con él, los repositorios de los estudiantes no se activan ni se transfieren: el pipeline descarga el commit exacto con un token de instalación de la GitHub App de sólo lectura y limitado a ese repositorio. Vacío: cada repositorio se activa en Woodpecker. |
+| `ATLAS_CI_BUILDER_BRANCH` | Rama del constructor en la que corren los pipelines (por defecto `main`). |
+| `GITHUB_APP_PRIVATE_KEY` / `_FILE` | Llave privada PEM de la GitHub App. Sólo se usa para emitir tokens de instalación por ejecución (`contents: read`, un repositorio, máx. 1 h). |
 | `ATLAS_CI_CONFIG_EXTENSION_URL` | Endpoint de la Configuration Extension, p. ej. `http://atlas-ci-extension.atlas-ci.svc.cluster.local/ciconfig`. En `central`, Atlas activa cada repositorio registrado y lo vincula a ella en modo exclusivo y sin netrc. Vacío: los repositorios deben activarse y vincularse a mano. |
 | `ATLAS_CI_TEST_REPOSITORY` | URL canónica del único repositorio piloto permitido en `repository-test`. |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL` | Integración individual GitHub existente, independiente del PAT Woodpecker. |
@@ -131,6 +134,11 @@ Propósito de configuración (predeterminado por compatibilidad):
 `?purpose=configuration`, `Authorization: Bearer <ATLAS_CI_AUTHORIZATION_TOKEN>`.
 Propósito de publicación: `?purpose=publication`,
 `Authorization: Bearer <ATLAS_CI_PUBLICATION_TOKEN>`.
+Propósito de origen (constructor central): `?purpose=source`, mismo Bearer de
+publicación. Sólo para ejecuciones del constructor con pipeline conciliado;
+devuelve `repo_url`, `commit_sha`, `token` y `token_expires_at`. El token es de
+instalación de la GitHub App, de sólo lectura y limitado al repositorio del
+proyecto; no aparece en el YAML ni en variables del pipeline.
 Los dos secretos deben ser distintos; ninguno concede el permiso del otro.
 Las respuestas de autorización llevan `Cache-Control: no-store`. No cachearlas,
 no incluir tokens en URLs, logs, repositorios, variables o artefactos del pipeline.
@@ -155,6 +163,8 @@ Ejemplo de respuesta:
   "event": "manual",
   "expected_author": "<login-cuenta-tecnica>",
   "woodpecker_url": "https://wood.atlasfy.site",
+  "ci_repo_url": "https://github.com/organizacion/constructor",
+  "ci_branch": "main",
   "expected_message": "MANUAL: atlas:<run_uuid> @ main",
   "registry": "https://10.10.10.10:5000",
   "image_repository": "atlas/<project_uuid>",
@@ -170,6 +180,10 @@ La extensión comprueba que el autor firmado sea `expected_author`, y compara
 repositorio, rama, SHA, evento, mensaje y los IDs cuando existan. Un UUID copiado
 no autoriza nada. No interpretar `pipeline.signed` como validación criptográfica
 de la petición HTTP: la firma de transporte se verifica por separado.
+Con el constructor central, `ci_repo_url`/`ci_branch` identifican el repositorio y
+la rama de Woodpecker (el constructor) y `repo_url`/`branch`/`commit_sha` el
+código del proyecto; el SHA del pipeline es el del constructor y el del proyecto
+lo garantiza el paso de origen. Sin constructor ambos coinciden.
 
 La autorización de publicación exige estado `pending`, `running` o `verifying`,
 `woodpecker_repo_id`, `pipeline_id` y `pipeline_number` positivos ya conciliados.

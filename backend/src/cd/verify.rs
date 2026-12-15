@@ -63,6 +63,7 @@ impl Observer {
                     root: root.into(),
                     manifest: root.into(),
                     config: root.into(),
+                    exposed_tcp_port: None,
                 })
             }
         };

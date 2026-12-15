@@ -357,9 +357,10 @@ async fn get_project_configuration(
 
 async fn save_project_configuration(
     State(state): State<AppState>, Extension(user): Extension<AuthUser>, Path(id): Path<Uuid>,
-    Json(config): Json<DeploymentConfig>,
+    Json(mut config): Json<DeploymentConfig>,
 ) -> AppResult<StatusCode> {
     config.validate().map_err(AppError::BadRequest)?;
+    config.automatic_port.get_or_insert(false);
     let raw = serde_json::to_value(&config).map_err(|_| AppError::BadRequest("Configuración no válida".into()))?;
     let result = sqlx::query("UPDATE projects SET deployment_config=$1,updated_at=NOW() WHERE id=$2 AND user_id=$3 AND status!='deleted' AND deletion_requested_at IS NULL")
         .bind(raw).bind(id).bind(user.id).execute(&state.db).await?;

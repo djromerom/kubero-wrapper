@@ -127,6 +127,8 @@ pub struct SubdomainQuery {
 #[serde(default, deny_unknown_fields)]
 pub struct DeploymentConfig {
     pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_port: Option<bool>,
     pub health_path: String,
     pub build_env: std::collections::BTreeMap<String, String>,
     pub runtime_env: std::collections::BTreeMap<String, String>,
@@ -138,13 +140,18 @@ pub struct DeploymentConfig {
 
 impl Default for DeploymentConfig {
     fn default() -> Self {
-        Self { port: 3000, health_path: "/".into(), build_env: Default::default(),
+        Self { port: 3000, automatic_port: None, health_path: "/".into(), build_env: Default::default(),
             runtime_env: Default::default(), postgres: false, redis: false,
             migration_command: String::new(), worker_command: String::new() }
     }
 }
 
 impl DeploymentConfig {
+    pub fn uses_image_port(&self) -> bool {
+        // Old registrations stored the default even when no port was supplied.
+        self.automatic_port.unwrap_or(self.port == Self::default().port)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.port == 0 || !self.health_path.starts_with('/') || self.health_path.starts_with("//")
             || self.health_path.len() > 256 || self.health_path.chars().any(char::is_control) {
@@ -187,6 +194,17 @@ mod deployment_tests {
         assert!(config.validate().is_ok());
         config.build_env.insert("NEXT_PUBLIC_API_URL".into(), "https://example.test/api?a=1&b=2".into());
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn automatic_port_preserves_explicit_settings() {
+        let mut config = DeploymentConfig::default();
+        assert!(config.uses_image_port());
+        config.automatic_port = Some(false);
+        assert!(!config.uses_image_port());
+        config.port = 8080;
+        config.automatic_port = None;
+        assert!(!config.uses_image_port());
     }
 
     #[test]

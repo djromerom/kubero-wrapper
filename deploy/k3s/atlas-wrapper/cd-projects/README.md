@@ -4,7 +4,11 @@ El registro en Atlas inicia CI. La extensión y el publicador centrales producen
 imagen de `linux/arm64`. CD verifica el digest en el Registry, llama a Kubero y
 observa el despliegue desde K3s. Los pushes a la rama registrada vuelven a ejecutar
 el mismo flujo bajo el mismo proyecto y dominio. El desarrollador solo necesita
-vincular GitHub y registrar un repositorio compatible.
+vincular GitHub y registrar un repositorio compatible. Atlas lee el puerto TCP
+declarado en la imagen ARM64 y usa el puerto 3000 si no hay uno inequívoco.
+Conserva el puerto configurado manualmente y el puerto de una aplicación ya
+creada durante las actualizaciones por push. La aplicación debe escuchar por
+HTTP en ese puerto.
 
 ## Antes de habilitarlo en Atlas
 

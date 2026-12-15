@@ -109,6 +109,7 @@ export interface Build {
 
 export interface DeploymentConfig {
   port: number;
+  automatic_port?: boolean;
   health_path: string;
   build_env: Record<string, string>;
   runtime_env: Record<string, string>;

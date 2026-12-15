@@ -2,6 +2,14 @@
 
 Actualizado el 14 de diciembre de 2026, hora de Bogotá.
 
+## Recorrido real en Atlas · 14 de diciembre de 2026, Bogotá
+
+- El registro de **Cronometro Piloto CD** se hizo desde el Wrapper con el fork público y la rama dedicada. El constructor de Woodpecker procesó las dos revisiones. CD quedó habilitado solo para este proyecto, en el namespace `atlas-proyectos-production`. [Proyecto piloto](https://atlas.atlasfy.site/projects/f1f367c7-f7f5-4da4-9c31-ec5ded8529dd) · [Rama de prueba](https://github.com/atlas-uninorte-pruebas/atlas-prueba-cronometro/tree/atlas-cd-prueba-20261214)
+- El alta inicial produjo la ejecución #3 desde `2486d8bd3733`. El worker Maia ejecutó el digest ARM64 `sha256:adfb091f0d0d9d7a2d2cacfba40786fae3b86d7f4cabf5d89c7f81cfc1e38153`.
+- El push `e0582283ea22` entró por el webhook y disparó la ejecución #4. Kubero conservó el UID de la aplicación y Hyas ejecutó el nuevo digest ARM64 `sha256:410ff16f42f4be3b6a6a0b4b172b1e560e6bd7c08f1478312c1dce9ef2c5f715`. Desde internet se comprobó HTTPS válido y el título «Cronómetro · Revisión 2» en la misma URL. [Aplicación pública](https://atlas-f1f367c7f7f54da49c31ec5ded8529dd.atlasfy.site/)
+- Desde el Wrapper la conexión HTTPS se reinició en ambas revisiones. Atlas mostró «Listo» tras observar el rollout y el digest de la segunda revisión. La confirmación «Desplegado» y el registro de la URL visible en Atlas siguen pendientes de que el verificador del clúster pueda completar la sonda.
+- La interfaz reparada en `29bb232` quedó sirviendo en Atlas. El backend activo conservó el constructor del [PR #48](https://github.com/djromerom/kubero-wrapper/pull/48) y se verificó la migración 018.
+
 ## Integración de altas y pushes · 14 de diciembre de 2026, Bogotá
 
 - La versión candidata conecta una publicación ARM64 de CI al despliegue en Kubero y recibe pushes firmados de GitHub para la rama registrada. La prueba local de CD aplica una segunda imagen a la misma aplicación Kubero y conserva la URL.

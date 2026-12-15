@@ -504,7 +504,9 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
     let mut expected_digest = String::new();
     let mut revision_digest = String::new();
     for (run, architecture) in [(&unverified, "amd64"), (&unpinnable, "arm64"), (&success, "arm64"), (&revision, "arm64")] {
-        let blob = json!({"os":"linux","architecture":architecture}).to_string();
+        let declared = if run.id == revision.id { "8080/tcp" } else { "80/tcp" };
+        let blob = json!({"os":"linux","architecture":architecture,
+            "config":{"ExposedPorts":{(declared):{},"53/udp":{}}}}).to_string();
         let blob_digest = digest(blob.as_bytes());
         let mut manifest = json!({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
             "config":{"digest":blob_digest,"size":blob.len(),"mediaType":"application/vnd.oci.image.config.v1+json"}});
@@ -619,6 +621,7 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
         assert_eq!((kubero.posts, kubero.puts), (1, 0));
         let image = &kubero.app.as_ref().unwrap()["spec"]["image"];
         assert_eq!(image["tag"], format!("{}@{expected_digest}", success.id));
+        assert_eq!(image["containerPort"], 80);
         assert!(image["repository"].as_str().unwrap().ends_with(&format!("/atlas/{project}")));
     }
     assert!(accesses.lock().unwrap().iter().any(|path| path.ends_with(&format!("/manifests/{expected_digest}"))));
@@ -663,6 +666,7 @@ async fn ci_to_cd_requires_verified_publication_and_enqueues_once(db: sqlx::PgPo
     assert_eq!(second["deployment"]["commit_sha"], revision.commit_sha);
     let kubero = remote.lock().unwrap();
     assert_eq!((kubero.posts, kubero.puts), (1, 1));
+    assert_eq!(kubero.app.as_ref().unwrap()["spec"]["image"]["containerPort"], 80);
     server.abort();
 }
 

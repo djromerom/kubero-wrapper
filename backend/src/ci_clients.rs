@@ -185,7 +185,20 @@ pub struct CiClients { config: CiConfig, woodpecker: Client, registry: RegistryR
 pub struct RegistryReader { http: Client, base: String, token: String, user: String, password: String }
 
 #[derive(Debug, PartialEq)]
-pub struct ImageDigests { pub root: String, pub manifest: String, pub config: String }
+pub struct ImageDigests {
+    pub root: String,
+    pub manifest: String,
+    pub config: String,
+    pub exposed_tcp_port: Option<u16>,
+}
+
+fn exposed_tcp_port(image_config: &Value) -> Option<u16> {
+    let mut ports = image_config["config"]["ExposedPorts"].as_object()?.keys()
+        .filter_map(|entry| entry.strip_suffix("/tcp")?.parse::<u16>().ok())
+        .filter(|port| *port != 0);
+    let port = ports.next()?;
+    ports.next().is_none().then_some(port)
+}
 
 impl RegistryReader {
     pub fn new(c: &CiConfig) -> anyhow::Result<Self> {
@@ -383,7 +396,12 @@ impl RegistryReader {
         if digest(&bytes) != config { return Err(RemoteError::Invalid); }
         let contents: Value = serde_json::from_slice(&bytes).map_err(|_| RemoteError::Invalid)?;
         if contents["os"] != "linux" || contents["architecture"] != "arm64" { return Err(RemoteError::Invalid); }
-        Ok(ImageDigests {root:root_digest,manifest:manifest_digest,config:config.into()})
+        Ok(ImageDigests {
+            root: root_digest,
+            manifest: manifest_digest,
+            config: config.into(),
+            exposed_tcp_port: exposed_tcp_port(&contents),
+        })
     }
 }
 pub fn digest(bytes: &[u8]) -> String { format!("sha256:{:x}", Sha256::digest(bytes)) }
@@ -402,6 +420,14 @@ mod tests {
             registry_ca_file:String::new(), authorization_token:"a".repeat(32), publication_token:"b".repeat(32), test_repository:String::new(),
             config_extension_url:String::new(), builder_repository:String::new(), builder_branch:"main".into(), allow_http_loopback:true, timeout_seconds:1, poll_seconds:1, run_timeout_seconds:60 }
     }
+    #[test]
+    fn detects_a_single_exposed_tcp_port() {
+        assert_eq!(exposed_tcp_port(&json!({"config":{"ExposedPorts":{"80/tcp":{},"53/udp":{}}}})), Some(80));
+        assert_eq!(exposed_tcp_port(&json!({"config":{"ExposedPorts":{"80/tcp":{},"8080/tcp":{}}}})), None);
+        assert_eq!(exposed_tcp_port(&json!({"config":{"ExposedPorts":{"0/tcp":{},"53/udp":{}}}})), None);
+        assert_eq!(exposed_tcp_port(&json!({})), None);
+    }
+
     #[test]
     fn integration_configuration_fails_closed() {
         for url in ["http://10.10.10.10:5000","https://user:pass@example.test","https://example.test/path","https://example.test?token=x"] {
@@ -463,7 +489,7 @@ mod tests {
         let base=format!("http://{}",listener.local_addr().unwrap());
         let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap();});
         let reader=RegistryReader::new(&config(&base)).unwrap();
-        assert_eq!(reader.resolve("atlas/site",&root).await.unwrap(),ImageDigests{root,manifest:arm,config:config_id});
+        assert_eq!(reader.resolve("atlas/site",&root).await.unwrap(),ImageDigests{root,manifest:arm,config:config_id,exposed_tcp_port:None});
         assert!(matches!(reader.resolve("atlas/site",&ambiguous_id).await,Err(RemoteError::Invalid)));
         server.abort();
     }

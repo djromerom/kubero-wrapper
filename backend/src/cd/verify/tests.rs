@@ -32,6 +32,7 @@ impl Fixture {
             root: digest('a'),
             manifest: digest('b'),
             config: digest('c'),
+            exposed_tcp_port: None,
         };
         let base = format!("{}-kuberoapp", b.app_name);
         let selector = json!({"app.kubernetes.io/name":"kuberoapp","app.kubernetes.io/instance":format!("{}-web",b.app_name)});

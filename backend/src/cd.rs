@@ -617,6 +617,10 @@ async fn apply_verified_image(
             return save(db, dep.id, status, message).await;
         }
     };
+    let automatic_port = !pilot && settings.uses_image_port();
+    if automatic_port {
+        web.port = digests.exposed_tcp_port.unwrap_or(web.port);
+    }
     let image = match dep.ci_run_id {
         Some(run) => Image::Published {
             run,
@@ -624,7 +628,7 @@ async fn apply_verified_image(
         },
         None => Image::PilotDigest(&digests.manifest),
     };
-    let result = observe_or_apply(client, &binding, image, &web, dispatch).await;
+    let result = observe_or_apply(client, &binding, image, &mut web, automatic_port, dispatch).await;
     let (status, message) = match result {
         Ok(Observation::Applied(uid)) => {
             sqlx::query("UPDATE cd_targets SET app_uid=$2 WHERE project_id=$1 AND (app_uid IS NULL OR app_uid=$2)")
@@ -712,7 +716,8 @@ async fn observe_or_apply(
     client: &KuberoClient,
     binding: &Binding,
     image: Image<'_>,
-    web: &Exposure,
+    web: &mut Exposure,
+    keep_existing_port: bool,
     dispatch: bool,
 ) -> AppResult<Observation> {
     let target = binding.target();
@@ -741,6 +746,13 @@ async fn observe_or_apply(
         }
     }
     let spec = &app.resource()["spec"];
+    if keep_existing_port {
+        // The port on the UID-bound app was selected when its Service was created.
+        web.port = spec["image"]["containerPort"].as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port != 0)
+            .ok_or_else(|| AppError::Conflict("No se pudo confirmar el puerto de la aplicación.".into()))?;
+    }
     if spec["image"]["repository"] != repository
         || spec["image"]["tag"] != tag
         || !web.matches(spec)

@@ -2,11 +2,13 @@
 import argparse
 import fcntl
 import hashlib
+import io
 import json
 import os
 import platform
 import re
 import subprocess
+import tarfile
 from pathlib import Path
 
 
@@ -127,10 +129,30 @@ def served(path):
     return kube("exec", "deployment/frontend", "-c", "frontend", "--", "wget", "-qO-", f"http://127.0.0.1{path}")
 
 
+def source_archive(revision, path):
+    # Archive from the root commit so Git applies the root .gitattributes.
+    return git("-c", "core.autocrlf=false", "archive", "--format=tar", revision, path, timeout=90)
+
+
+def build_context(revision, component):
+    source = source_archive(revision, component)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(source), mode="r:") as archive, \
+            tarfile.open(fileobj=data, mode="w") as context:
+        for member in archive:
+            if member.name == component:
+                continue
+            content = archive.extractfile(member) if member.isfile() else None
+            member.name = member.name.removeprefix(component + "/")
+            member.pax_headers.pop("path", None)
+            context.addfile(member, content)
+    return data.getvalue()
+
+
 def build(component, revision):
     registry = IMAGES[component]
     tag = f"{registry}:git-{revision}"
-    archive = git("archive", "--format=tar", f"{revision}:{component}", timeout=90)
+    archive = build_context(revision, component)
     run(
         "docker", "build", "--platform", "linux/arm64", "--label",
         f"org.opencontainers.image.revision={revision}", "--tag", tag, "-",
@@ -193,8 +215,8 @@ def restore(plans):
             raise RuntimeError("Hay un cambio externo; revisar pending.json antes de continuar")
         if current == plan["candidate"]:
             patch_image(plan["component"], plan["uid"], current, plan["previous"])
-            rollout(plan["component"])
             print(f"Restaurado {plan['component']}: {plan['previous']}", flush=True)
+        rollout(plan["component"])
     PENDING.unlink()
 
 
@@ -210,17 +232,19 @@ def check_schema(revision):
         if success != "t":
             raise ValueError(f"La migración {version} está incompleta en PostgreSQL")
         installed[int(version)] = checksum
-    paths = git("ls-tree", "-r", "--name-only", revision, "--", "backend/migrations").decode().splitlines()
     expected = {}
-    for path in paths:
-        if not path.endswith(".sql"):
-            continue
-        match = re.fullmatch(r"backend/migrations/(\d+)_.*\.sql", path)
-        if not match or int(match[1]) in expected:
-            raise ValueError(f"Migración sin versión única: {path}")
-        expected[int(match[1])] = hashlib.sha384(git("show", f"{revision}:{path}")).hexdigest()
-    if not installed or any(expected.get(version) != checksum for version, checksum in installed.items()):
-        raise ValueError("El código difiere de una migración ya aplicada")
+    source = source_archive(revision, "backend/migrations")
+    with tarfile.open(fileobj=io.BytesIO(source), mode="r:") as archive:
+        for entry in archive:
+            if not entry.name.endswith(".sql"):
+                continue
+            match = re.fullmatch(r"backend/migrations/(\d+)_.*\.sql", entry.name)
+            if not entry.isfile() or not match or int(match[1]) in expected:
+                raise ValueError(f"Migración sin versión única: {entry.name}")
+            expected[int(match[1])] = hashlib.sha384(archive.extractfile(entry).read()).hexdigest()
+    mismatched = [version for version, checksum in installed.items() if expected.get(version) != checksum]
+    if not installed or mismatched:
+        raise ValueError(f"Las migraciones aplicadas y la imagen difieren en estas versiones: {mismatched}")
     new_versions = sorted(expected.keys() - installed.keys())
     if new_versions:
         raise ValueError(f"Cambio de esquema pendiente de aplicar de forma coordinada: {new_versions}")
@@ -267,7 +291,8 @@ def update(check, rebuild, confirm_config):
     selected = []
     for component, (_, _, deployed) in current.items():
         fetch_commit(deployed)
-        if rebuild == component or git("rev-parse", f"{deployed}:{component}") != git("rev-parse", f"{revision}:{component}"):
+        changes = git("diff", "--name-only", deployed, revision, "--", component, ".gitattributes")
+        if rebuild == component or changes:
             selected.append(component)
     config_base = CONFIG_BASE.read_text(encoding="utf-8") if CONFIG_BASE.exists() else current["backend"][2]
     fetch_commit(config_base)

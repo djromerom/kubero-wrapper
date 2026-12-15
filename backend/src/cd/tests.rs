@@ -198,6 +198,8 @@ fn fixture_run(config: &CiConfig, project: Uuid) -> CiRun {
         image_tag: id.to_string(),
         image_reference: Some(config.image_reference(&repo, &digest)),
         image_repository: Some(repo),
+        ci_repo: None,
+        ci_branch: None,
         image_digest: Some(digest),
         platform: "linux/arm64".into(),
         message: None,

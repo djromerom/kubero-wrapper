@@ -8,3 +8,4 @@ backend/migrations/010_verified_deletion.sql text eol=lf
 backend/migrations/001_initial.sql text eol=crlf
 backend/migrations/004_developer_tag.sql text eol=crlf
 backend/migrations/017_push_and_cd_ready.sql text eol=lf
+backend/migrations/018_ci_builder.sql text eol=lf

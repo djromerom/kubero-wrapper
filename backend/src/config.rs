@@ -18,6 +18,9 @@ pub struct Config {
     pub github_client_secret: String,
     pub github_callback_url: String,
     pub github_webhook_secret: String,
+    /// GitHub App private key (PEM). Used only to mint short-lived, single-repository,
+    /// read-only installation tokens for the central builder.
+    pub github_app_private_key: String,
 }
 
 impl Config {
@@ -30,6 +33,7 @@ impl Config {
             "GITHUB_WEBHOOK_SECRET necesita al menos 32 bytes");
         Ok(Self {
             cd, ci, github_webhook_secret,
+            github_app_private_key: secret("GITHUB_APP_PRIVATE_KEY")?,
             github_api_url: env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".into()).trim_end_matches('/').into(),
             database_url: env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/kubero_wrapper".into()),

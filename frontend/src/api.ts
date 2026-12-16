@@ -184,6 +184,10 @@ export interface StorageReading {
 export interface ClusterStatus {
   name: string;
   observed_at: string;
+  external_storage?: {
+    nas: StorageReading | null;
+    calypso: StorageReading | null;
+  };
   nodes: {
     name: string;
     role: string;

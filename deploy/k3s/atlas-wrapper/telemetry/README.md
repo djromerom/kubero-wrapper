@@ -21,3 +21,31 @@ Instala `storage/` con `bash install.sh` en `k3s-atlas`. El colector usa el acce
 ```bash
 journalctl -u atlas-node-storage.service -n 30 --no-pager
 ```
+
+## Almacenamiento de la NAS y Calypso
+
+El panel muestra una tarjeta por equipo debajo de Atlas. Para alimentar las tarjetas, mide el volumen del Registry en la NAS y el sistema de archivos que se quiera supervisar en Calypso. Guarda una lectura por equipo con los bytes usados, la capacidad total en bytes y la hora UTC de la medición en RFC 3339. El JSON tiene el mismo formato para ambos equipos.
+
+```json
+{
+  "observed_at": "2026-12-16T15:00:00Z",
+  "used_bytes": 268435456000,
+  "capacity_bytes": 1073741824000
+}
+```
+
+El ejemplo ilustra el formato. Sustituye los tres valores por la lectura real. Desde un equipo con acceso autorizado a K3s, publica el archivo de cada equipo en el ConfigMap que ya consulta el Wrapper.
+
+```bash
+k3s kubectl -n atlas-wrapper create configmap atlas-node-storage \
+  --from-file=nas.json=./nas.json --dry-run=client -o yaml |
+  k3s kubectl apply --server-side --field-manager=atlas-nas-storage -f -
+
+k3s kubectl -n atlas-wrapper create configmap atlas-node-storage \
+  --from-file=calypso.json=./calypso.json --dry-run=client -o yaml |
+  k3s kubectl apply --server-side --field-manager=atlas-calypso-storage -f -
+```
+
+Cada publicación administra solo su propia clave. El colector de K3s sigue actualizando `readings.json` con su gestor de campos. Publica las lecturas cada minuto para mantenerlas vigentes. Las tarjetas muestran «Sin datos» cuando la lectura falta, es inválida o tiene más de tres minutos. Tras publicar, pulsa **Actualizar** en el panel **Clúster** para comprobar el resultado.
+
+El Wrapper recibe los datos a través de K3s y no necesita conexión directa a la NAS o a la red de Calypso. Los archivos de lectura solo contienen métricas y su hora de origen.

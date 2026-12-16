@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Duration};
+use std::{collections::{BTreeMap, HashMap}, time::Duration};
 
 use axum::{http::Request, Json};
 use chrono::{DateTime, Utc};
@@ -13,6 +13,7 @@ pub struct ClusterStatus {
     name: &'static str,
     observed_at: DateTime<Utc>,
     nodes: Vec<NodeStatus>,
+    external_storage: ExternalStorage,
 }
 
 #[derive(Serialize)]
@@ -32,6 +33,12 @@ struct StorageReading {
     observed_at: DateTime<Utc>,
     used_bytes: u64,
     capacity_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct ExternalStorage {
+    nas: Option<StorageReading>,
+    calypso: Option<StorageReading>,
 }
 
 #[derive(Deserialize)]
@@ -108,16 +115,35 @@ pub async fn status() -> AppResult<Json<ClusterStatus>> {
         })
     }).collect();
     nodes.sort_by(|a, b| (a.role, &a.name).cmp(&(b.role, &b.name)));
-    Ok(Json(ClusterStatus { name: "Atlas", observed_at, nodes }))
+    Ok(Json(ClusterStatus {
+        name: "Atlas",
+        observed_at,
+        nodes,
+        external_storage: external_storage(data.as_ref(), observed_at),
+    }))
+}
+
+fn external_storage(data: Option<&BTreeMap<String, String>>, now: DateTime<Utc>) -> ExternalStorage {
+    let read = |key: &str| {
+        let json = data?.get(key)?;
+        let reading = serde_json::from_str::<StorageReading>(json).ok()?;
+        valid_storage_reading(&reading, now).then_some(reading)
+    };
+    ExternalStorage {
+        nas: read("nas.json"),
+        calypso: read("calypso.json"),
+    }
 }
 
 fn storage_readings(json: &str, now: DateTime<Utc>) -> HashMap<String, StorageReading> {
     let mut readings: HashMap<String, StorageReading> = serde_json::from_str(json).unwrap_or_default();
-    readings.retain(|_, reading| {
-        let age = now.signed_duration_since(reading.observed_at).num_seconds();
-        (-15..=180).contains(&age) && reading.capacity_bytes > 0 && reading.used_bytes <= reading.capacity_bytes
-    });
+    readings.retain(|_, reading| valid_storage_reading(reading, now));
     readings
+}
+
+fn valid_storage_reading(reading: &StorageReading, now: DateTime<Utc>) -> bool {
+    let age = now.signed_duration_since(reading.observed_at).num_seconds();
+    (-15..=180).contains(&age) && reading.capacity_bytes > 0 && reading.used_bytes <= reading.capacity_bytes
 }
 
 fn unavailable() -> AppError {
@@ -149,8 +175,9 @@ fn quantity(value: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{percentage, storage_readings};
+    use super::{external_storage, percentage, storage_readings};
     use chrono::{TimeZone, Utc};
+    use std::collections::BTreeMap;
 
     #[test]
     fn compares_cpu_and_memory_using_kubernetes_quantities() {
@@ -176,5 +203,27 @@ mod tests {
         assert_eq!(readings.len(), 2);
         assert_eq!(readings["k3s-maia"].used_bytes, 0);
         assert_eq!(readings["k3s-atlas"].used_bytes, 30);
+    }
+
+    #[test]
+    fn reads_external_storage_independently_of_k3s_and_the_other_device() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 16, 16, 0, 0).unwrap();
+        let mut data = BTreeMap::from([
+            ("readings.json".into(), "{".into()),
+            ("nas.json".into(), r#"{"observed_at":"2026-12-16T15:59:50Z","used_bytes":64,"capacity_bytes":100}"#.into()),
+            ("calypso.json".into(), r#"{"observed_at":"2026-12-16T15:55:00Z","used_bytes":0,"capacity_bytes":100}"#.into()),
+        ]);
+        let readings = external_storage(Some(&data), now);
+        assert_eq!(readings.nas.unwrap().used_bytes, 64);
+        assert!(readings.calypso.is_none());
+
+        data.insert("nas.json".into(), "{".into());
+        data.insert("calypso.json".into(), r#"{"observed_at":"2026-12-16T16:00:00Z","used_bytes":0,"capacity_bytes":100}"#.into());
+        let readings = external_storage(Some(&data), now);
+        assert!(readings.nas.is_none());
+        assert_eq!(readings.calypso.unwrap().used_bytes, 0);
+
+        let empty = external_storage(None, now);
+        assert!(empty.nas.is_none() && empty.calypso.is_none());
     }
 }

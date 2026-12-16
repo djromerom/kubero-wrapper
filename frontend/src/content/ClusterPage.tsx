@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { IconRefresh, IconServer } from '@tabler/icons-react';
+import { IconDatabase, IconRefresh, IconServer, IconServer2 } from '@tabler/icons-react';
 import { api, type ClusterStatus, type StorageReading } from '../api';
+
+const externalDevices = [
+  { key: 'nas', title: 'NAS', description: 'Registry privado', Icon: IconServer2 },
+  { key: 'calypso', title: 'Calypso', description: 'PostgreSQL · Pigsty', Icon: IconDatabase },
+] as const;
 
 function ResourceUsage({ label, usage }: { label: string; usage?: number | null }) {
   const value = typeof usage === 'number' && Number.isFinite(usage) ? Math.min(100, Math.max(0, usage)) : null;
@@ -101,12 +106,12 @@ export default function ClusterPage() {
       </p>}
       {loading && !cluster && <p role="status" className="text-sm text-atlas-muted">Consultando el clúster…</p>}
       {cluster && (
-        <section aria-labelledby="nodes-heading" className="space-y-5 rounded-2xl bg-atlas-mist p-5 text-atlas-ink sm:p-6">
+        <section aria-labelledby="nodes-heading" className="space-y-5 rounded-2xl border border-atlas-mist bg-white p-5 text-atlas-ink sm:p-6">
           <h2 id="nodes-heading" className="text-4xl leading-none">Atlas</h2>
           {cluster.nodes.length ? (
             <ul className="grid gap-4 lg:grid-cols-3">
               {cluster.nodes.map((node) => (
-                <li key={node.name} className="min-w-0 space-y-4 rounded-xl bg-white p-4 text-atlas-ink sm:p-5">
+                <li key={node.name} className="min-w-0 space-y-4 rounded-xl border border-atlas-mist p-4 text-atlas-ink sm:p-5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 items-start gap-3">
                       <span className="rounded-lg bg-slate-50 p-2"><IconServer size={20} aria-hidden="true" /></span>
@@ -126,6 +131,28 @@ export default function ClusterPage() {
           <p className="text-xs text-atlas-muted">Última lectura <time dateTime={cluster.observed_at}>{new Date(cluster.observed_at).toLocaleString('es-CO')}</time></p>
         </section>
       )}
+      <section aria-label="Equipos externos al clúster" className="grid gap-4 md:grid-cols-2">
+        {externalDevices.map(({ key, title, description, Icon }) => {
+          const reading = cluster?.external_storage?.[key];
+          const headingId = `device-${key}`;
+          return (
+            <article key={key} aria-labelledby={headingId}
+              className="min-w-0 space-y-4 rounded-2xl border border-atlas-mist bg-white p-5 text-atlas-ink sm:p-6">
+              <div className="flex items-start gap-3">
+                <span className="rounded-lg bg-slate-50 p-2"><Icon size={20} aria-hidden="true" /></span>
+                <div>
+                  <h2 id={headingId} className="text-2xl leading-tight">{title}</h2>
+                  <p className="text-xs text-atlas-muted">{description}</p>
+                </div>
+              </div>
+              <StorageUsage reading={reading} />
+              {reading && <p className="text-xs text-atlas-muted">
+                Última lectura <time dateTime={reading.observed_at}>{new Date(reading.observed_at).toLocaleString('es-CO')}</time>
+              </p>}
+            </article>
+          );
+        })}
+      </section>
     </div>
   );
 }

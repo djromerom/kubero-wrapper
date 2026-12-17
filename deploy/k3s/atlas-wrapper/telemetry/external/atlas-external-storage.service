@@ -1,0 +1,11 @@
+[Unit]
+Description=Lee el almacenamiento de la NAS y Calypso para Atlas
+After=k3s.service network-online.target
+Wants=network-online.target
+ConditionHost=k3s-atlas
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 /usr/local/libexec/atlas-external-storage.py
+TimeoutStartSec=40s

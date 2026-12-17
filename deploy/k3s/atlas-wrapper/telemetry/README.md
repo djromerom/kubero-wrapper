@@ -49,3 +49,20 @@ k3s kubectl -n atlas-wrapper create configmap atlas-node-storage \
 Cada publicación administra solo su propia clave. El colector de K3s sigue actualizando `readings.json` con su gestor de campos. Publica las lecturas cada minuto para mantenerlas vigentes. Las tarjetas muestran «Sin datos» cuando la lectura falta, es inválida o tiene más de tres minutos. Tras publicar, pulsa **Actualizar** en el panel **Clúster** para comprobar el resultado.
 
 El Wrapper recibe los datos a través de K3s y no necesita conexión directa a la NAS o a la red de Calypso. Los archivos de lectura solo contienen métricas y su hora de origen.
+
+### Colector automático
+
+`external/` publica esas lecturas cada minuto desde `k3s-atlas`, igual que el colector de los nodos. Lee el `node_exporter` de cada equipo, que escucha solo en la red de Atlas:
+
+| Equipo | Métricas | Sistema de archivos |
+|---|---|---|
+| NAS | `http://10.10.10.10:9100/metrics` | `/volume1` (Registry y Garage) |
+| Calypso | `http://192.168.1.248:9100/metrics` | `/` |
+
+En la NAS (sin salida a internet) `node_exporter` corre como el contenedor `node-exporter`, construido localmente desde el binario oficial verificado con su `sha256sums.txt`, con `--web.listen-address=10.10.10.10:9100`. En Calypso, Pigsty ya instala `node_exporter`; Atlas debe poder alcanzar su puerto 9100.
+
+Instala con `bash install.sh` en `k3s-atlas`. No concede permisos nuevos: usa el mismo ConfigMap y cada equipo escribe solo su clave (`atlas-nas-storage`, `atlas-calypso-storage`). Si un equipo no responde, no se publica nada para él y su tarjeta pasa a «Sin datos» a los tres minutos.
+
+```bash
+journalctl -u atlas-external-storage.service -n 30 --no-pager
+```

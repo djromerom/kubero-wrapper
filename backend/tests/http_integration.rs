@@ -67,6 +67,61 @@ impl Fixture {
         Ok((id, token, email, password))
     }
 
+    async fn role_checks(&mut self) -> Result<()> {
+        let (atlas, atlas_token, _, _) = self.account().await?;
+        let (user, developer_token, email, password) = self.account().await?;
+        sqlx::query("UPDATE users SET role = 'atlas' WHERE id = $1")
+            .bind(atlas)
+            .execute(&self.db)
+            .await?;
+        let duplicate = sqlx::query("UPDATE users SET role = 'atlas' WHERE id = $1")
+            .bind(user)
+            .execute(&self.db)
+            .await
+            .expect_err("A second Atlas account must be rejected");
+        ensure!(
+            duplicate.as_database_error().and_then(|error| error.code()).as_deref() == Some("23505"),
+            "Expected the singleton constraint to reject a second Atlas account"
+        );
+
+        let users_route = "/atlas/users";
+        let user_route = format!("{users_route}/{user}/role");
+        self.request(Method::GET, users_route, "", Value::Null, StatusCode::UNAUTHORIZED).await?;
+        self.request(Method::GET, users_route, &developer_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        self.request(Method::PUT, &user_route, &developer_token, json!({"role":"admin"}), StatusCode::FORBIDDEN).await?;
+        self.request(Method::GET, "/admin/projects", &atlas_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        let listed = self.request(Method::GET, &format!("{users_route}?q={email}"), &atlas_token, Value::Null, StatusCode::OK).await?;
+        ensure!(listed == json!({"users":[{"id":user,"name":"Integration","email":email,"role":"developer"}],"has_more":false}),
+            "Atlas must see only the matching account and its public profile fields");
+        self.request(Method::PUT, &format!("{users_route}/{atlas}/role"), &atlas_token,
+            json!({"role":"developer"}), StatusCode::FORBIDDEN).await?;
+        let invalid_role = self.http.put(format!("{}{user_route}", self.base)).bearer_auth(&atlas_token)
+            .json(&json!({"role":"atlas"})).send().await?;
+        ensure!(invalid_role.status() == StatusCode::UNPROCESSABLE_ENTITY, "Atlas cannot assign its own role");
+
+        let promoted = self.request(Method::PUT, &user_route, &atlas_token, json!({"role":"admin"}), StatusCode::OK).await?;
+        ensure!(promoted["role"] == "admin");
+        self.request(Method::PUT, &user_route, &atlas_token, json!({"role":"admin"}), StatusCode::OK).await?;
+        let signed_in = self.request(Method::POST, "/auth/login", "", json!({"email":email,"password":password}), StatusCode::OK).await?;
+        ensure!(signed_in["user"]["role"] == "admin");
+        let admin_token = signed_in["token"].as_str().context("Missing admin token")?;
+        self.request(Method::GET, "/admin/projects", admin_token, Value::Null, StatusCode::OK).await?;
+        self.request(Method::GET, users_route, admin_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        self.request(Method::PUT, &user_route, admin_token, json!({"role":"developer"}), StatusCode::FORBIDDEN).await?;
+
+        let revoked = self.request(Method::PUT, &user_route, &atlas_token, json!({"role":"developer"}), StatusCode::OK).await?;
+        ensure!(revoked["role"] == "developer");
+        self.request(Method::GET, "/admin/projects", admin_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        let current = self.request(Method::GET, "/auth/me", admin_token, Value::Null, StatusCode::OK).await?;
+        ensure!(current["role"] == "developer", "The existing session must see the current role");
+        let history: Vec<(String, String)> = sqlx::query_as(
+            "SELECT previous_role, new_role FROM user_role_changes WHERE actor_id=$1 AND user_id=$2 ORDER BY id",
+        ).bind(atlas).bind(user).fetch_all(&self.db).await?;
+        ensure!(history == [("developer".to_owned(), "admin".to_owned()), ("admin".to_owned(), "developer".to_owned())],
+            "Record only effective role changes");
+        Ok(())
+    }
+
     async fn checks(&mut self) -> Result<()> {
         self.request(
             Method::GET,
@@ -271,8 +326,15 @@ async fn real_http_and_client_integration() -> Result<()> {
         db,
         users: vec![],
     };
-    let result = fixture.checks().await;
+    let result = async {
+        fixture.checks().await?;
+        fixture.role_checks().await
+    }.await;
     for id in &fixture.users {
+        sqlx::query("DELETE FROM user_role_changes WHERE actor_id=$1")
+            .bind(id)
+            .execute(&fixture.db)
+            .await?;
         sqlx::query("DELETE FROM users WHERE id=$1")
             .bind(id)
             .execute(&fixture.db)

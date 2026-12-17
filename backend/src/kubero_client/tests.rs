@@ -81,8 +81,9 @@ fn fixture(steps: Vec<Step>) -> (KuberoClient, impl Fn()) {
 const LIST: &str = "/api/pipelines";
 const APPS: &str = "/api/pipelines/demo/apps";
 
-#[tokio::test]
-async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_session() {
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires temporary PostgreSQL to check current account roles"]
+async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_session(db: sqlx::PgPool) {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
 
@@ -94,14 +95,24 @@ async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_sessi
     ]);
     let mut config = crate::config::Config::from_env().unwrap();
     config.jwt_secret = "atlas-test-signing-key".into();
-    let issue =
-        |role| crate::auth::create_jwt(uuid::Uuid::new_v4(), role, &config.jwt_secret, 1).unwrap();
-    let admin = issue("admin");
-    let developer = issue("developer");
+    let mut tokens = Vec::new();
+    for role in ["admin", "developer"] {
+        let user: uuid::Uuid = sqlx::query_scalar(
+            "INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,'unused',$1) RETURNING id",
+        )
+        .bind(role)
+        .bind(format!("{role}@test.invalid"))
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        tokens.push(crate::auth::create_jwt(user, role, &config.jwt_secret, 1).unwrap());
+    }
+    let admin = &tokens[0];
+    let developer = &tokens[1];
     let app = crate::routes::create_router(crate::routes::AppState {
         cd_observer: None,
         config,
-        db: sqlx::PgPool::connect_lazy("postgres://localhost/unused").unwrap(),
+        db,
         event_bus: crate::events::EventBus::new("invalid-test-url").await,
         kubero: Some(kubero),
         ci_clients: None,
@@ -114,8 +125,8 @@ async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_sessi
         for (bearer, expected) in [
             (None, StatusCode::UNAUTHORIZED),
             (Some(&jwt), StatusCode::UNAUTHORIZED),
-            (Some(&developer), StatusCode::FORBIDDEN),
-            (Some(&admin), StatusCode::OK),
+            (Some(developer), StatusCode::FORBIDDEN),
+            (Some(admin), StatusCode::OK),
         ] {
             let mut req = Request::get(path);
             if let Some(token) = bearer {

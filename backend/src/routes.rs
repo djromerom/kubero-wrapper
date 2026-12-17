@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     error::{AppError, AppResult},
     events::EventBus,
-    github, ci,
+    github, ci, users,
     models::*,
     ws::WsManager,
 };
@@ -38,6 +38,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/github/callback", get(github::callback));
 
     let protected_routes = Router::new()
+        .route("/api/auth/me", get(users::me))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/subdomains/availability", get(subdomain_availability))
         .route("/api/projects/:id", get(get_project).delete(delete_project))
@@ -64,7 +65,7 @@ pub fn create_router(state: AppState) -> Router {
             get(github::latest_commit),
         )
         .route_layer(middleware::from_fn_with_state(
-            state.config.clone(),
+            state.clone(),
             auth::auth_middleware,
         ));
 
@@ -76,11 +77,17 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/admin/projects", get(admin_list_projects))
         .route("/api/admin/projects/:id", delete(admin_delete_project))
         .route("/api/admin/cluster", get(crate::cluster::status))
-        .route_layer(middleware::from_fn(auth::admin_middleware))
+        .route_layer(middleware::from_fn_with_state("admin", auth::require_role))
         .route_layer(middleware::from_fn_with_state(
-            state.config.clone(),
+            state.clone(),
             auth::auth_middleware,
         ));
+
+    let atlas_routes = Router::new()
+        .route("/api/atlas/users", get(users::list))
+        .route("/api/atlas/users/:id/role", axum::routing::put(users::change_role))
+        .route_layer(middleware::from_fn_with_state("atlas", auth::require_role))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::auth_middleware));
 
     let webhook_routes = Router::new()
         .route("/api/webhook/:project_id", post(cd_unavailable))
@@ -93,6 +100,7 @@ pub fn create_router(state: AppState) -> Router {
         .merge(public_routes)
         .merge(protected_routes)
         .merge(admin_routes)
+        .merge(atlas_routes)
         .merge(webhook_routes)
         .with_state(state)
 }
@@ -556,8 +564,13 @@ async fn admin_list_projects(
     .fetch_all(&state.db)
     .await?;
 
+    let storage = crate::cluster::project_storage(&state.db).await?;
     let mut results = Vec::with_capacity(projects.len());
-    for project in projects { results.push(ci::response(&state, project).await?); }
+    for project in projects {
+        let mut response = ci::response(&state, project).await?;
+        response.storage_bytes = storage.get(&response.id).copied();
+        results.push(response);
+    }
     Ok(Json(results))
 }
 

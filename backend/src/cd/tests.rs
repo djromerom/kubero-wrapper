@@ -339,7 +339,10 @@ async fn cd_reconciliation_and_routes(db: sqlx::PgPool) {
         StatusCode::CONFLICT
     );
     state.config.cd.ci_project = Some(project);
-    let other = Uuid::new_v4();
+    let other: Uuid = sqlx::query_scalar("INSERT INTO users(name,email,password_hash) VALUES('Other','other@test.invalid','unused') RETURNING id")
+        .fetch_one(&db).await.unwrap();
+    let admin: Uuid = sqlx::query_scalar("INSERT INTO users(name,email,password_hash,role) VALUES('Admin','admin@test.invalid','unused','admin') RETURNING id")
+        .fetch_one(&db).await.unwrap();
     for retry in [false, true] {
         assert_eq!(
             call(&state, project, other, "developer", retry).await.0,
@@ -355,13 +358,13 @@ async fn cd_reconciliation_and_routes(db: sqlx::PgPool) {
     state.config.cd.pinning_validated = true;
     let (a, b) = tokio::join!(
         call(&state, project, owner, "developer", true),
-        call(&state, project, other, "admin", true)
+        call(&state, project, admin, "admin", true)
     );
     assert_eq!((a.0, b.0), (StatusCode::ACCEPTED, StatusCode::ACCEPTED));
     let (a, b) = tokio::join!(tick(&state), tick(&state));
     a.unwrap();
     b.unwrap();
-    let d = call(&state, project, other, "admin", false).await.1;
+    let d = call(&state, project, admin, "admin", false).await.1;
     assert_eq!(d["deployment"]["attempt"], 2);
     assert_eq!(
         d["deployment"]["status"], "verifying",
@@ -711,6 +714,8 @@ enum PilotUpdate {
 
 async fn exercise_pilot_update(db: sqlx::PgPool, update: PilotUpdate) {
     let admin:Uuid=sqlx::query_scalar("INSERT INTO users(name,email,password_hash,role) VALUES('op','op@test.invalid','unused','admin') RETURNING id").fetch_one(&db).await.unwrap();
+    let developer: Uuid = sqlx::query_scalar("INSERT INTO users(name,email,password_hash) VALUES('Developer','developer@test.invalid','unused') RETURNING id")
+        .fetch_one(&db).await.unwrap();
     let project:Uuid=sqlx::query_scalar("INSERT INTO projects(name,slug,user_id,repo_url,ci_managed) VALUES('Piloto','piloto',$1,'https://github.com/test/pilot',true) RETURNING id").bind(admin).fetch_one(&db).await.unwrap();
     let historic:Uuid=sqlx::query_scalar("INSERT INTO projects(name,slug,user_id,repo_url,ci_managed) VALUES('Otro','otro',$1,'https://github.com/test/site',true) RETURNING id").bind(admin).fetch_one(&db).await.unwrap();
     let mut cfg = crate::config::Config::from_env().unwrap();
@@ -802,12 +807,12 @@ async fn exercise_pilot_update(db: sqlx::PgPool, update: PilotUpdate) {
     }
     assert!(!tick(&state).await.unwrap());
     assert_eq!(
-        post(&state, project, admin, "developer", "pipeline", "").await,
+        post(&state, project, developer, "admin", "pipeline", "").await,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
         post(&state, project, Uuid::new_v4(), "admin", "pipeline", "").await,
-        StatusCode::FORBIDDEN
+        StatusCode::UNAUTHORIZED
     );
     assert_eq!(
         post(&state, historic, admin, "admin", "pipeline", "").await,

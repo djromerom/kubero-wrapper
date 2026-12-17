@@ -21,11 +21,19 @@ async function request<T>(path: string, options: RequestInit = {}, response: 'js
   return res.json();
 }
 
+export type UserRole = 'atlas' | 'admin' | 'developer';
+export type AssignableRole = Exclude<UserRole, 'atlas'>;
+
 export interface User {
   id: string;
   email: string;
   name: string;
-  role: string;
+  role: UserRole;
+}
+
+export interface UserPage {
+  users: User[];
+  has_more: boolean;
 }
 
 export interface AuthResponse {
@@ -250,6 +258,18 @@ export const api = {
 
   login: (data: { email: string; password: string }) =>
     request<AuthResponse>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
+  currentUser: (signal?: AbortSignal) => request<User>('/auth/me', { cache: 'no-store', signal }),
+
+  atlasListUsers: (query: string, offset: number, signal?: AbortSignal) =>
+    request<UserPage>(`/atlas/users?${new URLSearchParams({ q: query, offset: String(offset) })}`, {
+      cache: 'no-store',
+      signal,
+    }),
+  atlasChangeUserRole: (id: string, role: AssignableRole) =>
+    request<User>(`/atlas/users/${encodeURIComponent(id)}/role`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
+    }),
 
   listProjects: (signal?: AbortSignal) => request<Project[]>('/projects', { cache: 'no-store', signal }),
 

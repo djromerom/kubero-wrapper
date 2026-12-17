@@ -5,6 +5,8 @@ use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use kube::{api::ListParams, Api, Client, Config};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 
@@ -35,6 +37,12 @@ struct StorageReading {
     capacity_bytes: u64,
 }
 
+#[derive(Deserialize)]
+struct ProjectStorageReading {
+    observed_at: DateTime<Utc>,
+    used_bytes: u64,
+}
+
 #[derive(Serialize)]
 struct ExternalStorage {
     nas: Option<StorageReading>,
@@ -54,6 +62,32 @@ struct NodeMetrics {
 }
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub async fn project_storage(db: &PgPool) -> AppResult<HashMap<Uuid, u64>> {
+    let Ok(config) = Config::incluster() else { return Ok(HashMap::new()) };
+    let Ok(client) = Client::try_from(config) else { return Ok(HashMap::new()) };
+    let storage = Api::<ConfigMap>::default_namespaced(client);
+    let Ok(Ok(snapshot)) = tokio::time::timeout(REQUEST_TIMEOUT, storage.get("atlas-node-storage")).await else {
+        return Ok(HashMap::new());
+    };
+    let Some(data) = snapshot.data else { return Ok(HashMap::new()) };
+    let Some(json) = data.get("projects.json") else { return Ok(HashMap::new()) };
+    let readings = project_storage_readings(json, Utc::now());
+    if readings.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let app_uids: Vec<_> = readings.keys().cloned().collect();
+    let targets = sqlx::query_as::<_, (Uuid, String)>("SELECT project_id, app_uid FROM cd_targets WHERE app_uid = ANY($1)")
+        .bind(app_uids).fetch_all(db).await?;
+    Ok(targets.into_iter().filter_map(|(project, uid)| Some((project, *readings.get(&uid)?))).collect())
+}
+
+fn project_storage_readings(json: &str, now: DateTime<Utc>) -> HashMap<String, u64> {
+    let readings: HashMap<String, ProjectStorageReading> = serde_json::from_str(json).unwrap_or_default();
+    readings.into_iter().filter_map(|(uid, reading)| {
+        recent_storage_reading(reading.observed_at, now).then_some((uid, reading.used_bytes))
+    }).collect()
+}
 
 pub async fn status() -> AppResult<Json<ClusterStatus>> {
     let client = Config::incluster()
@@ -142,8 +176,11 @@ fn storage_readings(json: &str, now: DateTime<Utc>) -> HashMap<String, StorageRe
 }
 
 fn valid_storage_reading(reading: &StorageReading, now: DateTime<Utc>) -> bool {
-    let age = now.signed_duration_since(reading.observed_at).num_seconds();
-    (-15..=180).contains(&age) && reading.capacity_bytes > 0 && reading.used_bytes <= reading.capacity_bytes
+    recent_storage_reading(reading.observed_at, now) && reading.capacity_bytes > 0 && reading.used_bytes <= reading.capacity_bytes
+}
+
+fn recent_storage_reading(observed_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    (-15..=180).contains(&now.signed_duration_since(observed_at).num_seconds())
 }
 
 fn unavailable() -> AppError {
@@ -175,7 +212,7 @@ fn quantity(value: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{external_storage, percentage, storage_readings};
+    use super::{external_storage, percentage, project_storage_readings, storage_readings};
     use chrono::{TimeZone, Utc};
     use std::collections::BTreeMap;
 
@@ -203,6 +240,21 @@ mod tests {
         assert_eq!(readings.len(), 2);
         assert_eq!(readings["k3s-maia"].used_bytes, 0);
         assert_eq!(readings["k3s-atlas"].used_bytes, 30);
+    }
+
+    #[test]
+    fn includes_current_project_storage_and_preserves_zero() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 15, 0, 0).unwrap();
+        let data = r#"{
+            "measured":{"observed_at":"2026-12-17T14:59:00Z","used_bytes":8192},
+            "zero":{"observed_at":"2026-12-17T15:00:00Z","used_bytes":0},
+            "old":{"observed_at":"2026-12-17T14:55:00Z","used_bytes":512}
+        }"#;
+        let readings = project_storage_readings(data, now);
+        assert_eq!(readings.len(), 2);
+        assert_eq!(readings["measured"], 8192);
+        assert_eq!(readings["zero"], 0);
+        assert!(project_storage_readings("garbled", now).is_empty());
     }
 
     #[test]

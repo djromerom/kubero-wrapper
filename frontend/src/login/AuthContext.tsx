@@ -29,20 +29,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (token) {
-      api
-        .health()
-        .then(() => setLoading(false))
-        .catch(() => {
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    let refreshing = false;
+    const stillCurrent = () => !controller.signal.aborted && localStorage.getItem('token') === token;
+    const refreshUser = async () => {
+      if (refreshing || !stillCurrent()) return;
+      refreshing = true;
+      try {
+        const current = await api.currentUser(controller.signal);
+        if (stillCurrent()) {
+          setUser(current);
+          localStorage.setItem('user', JSON.stringify(current));
+        }
+      } catch (cause) {
+        if (stillCurrent() && (cause as { status?: number }).status === 401) {
           localStorage.removeItem('token');
           localStorage.removeItem('user');
           setToken(null);
           setUser(null);
-          setLoading(false);
-        });
-    } else {
-      setLoading(false);
-    }
+        }
+      } finally {
+        refreshing = false;
+        if (stillCurrent()) setLoading(false);
+      }
+    };
+    void refreshUser();
+    window.addEventListener('focus', refreshUser);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refreshUser);
+    };
   }, [token]);
 
   const login = (newToken: string, newUser: User) => {

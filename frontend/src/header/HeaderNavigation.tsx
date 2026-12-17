@@ -1,16 +1,17 @@
 import { NavLink } from 'react-router-dom';
-import { IconFolder, IconFolders, IconServer } from '@tabler/icons-react';
+import { IconFolder, IconFolders, IconServer, IconUsers } from '@tabler/icons-react';
 import { useAuth } from '../login/AuthContext';
 
 const navigationLinks = [
   { to: '/projects', label: 'Mis proyectos', Icon: IconFolder, stroke: 2.4 },
-  { to: '/admin/projects', label: 'Proyectos de la plataforma', Icon: IconFolders, adminOnly: true },
-  { to: '/admin', label: 'Clúster', Icon: IconServer, adminOnly: true, end: true },
+  { to: '/admin/projects', label: 'Proyectos de la plataforma', Icon: IconFolders, role: 'admin' },
+  { to: '/admin', label: 'Clúster', Icon: IconServer, role: 'admin', end: true },
+  { to: '/admin/users', label: 'Usuarios', Icon: IconUsers, role: 'atlas' },
 ];
 
 export default function HeaderNavigation() {
-  const { isAdmin } = useAuth();
-  const visibleLinks = navigationLinks.filter((link) => isAdmin || !link.adminOnly);
+  const { user } = useAuth();
+  const visibleLinks = navigationLinks.filter((link) => !link.role || link.role === user?.role);
   if (visibleLinks.length < 2) return null;
 
   const navClass = ({ isActive }: { isActive: boolean }) =>

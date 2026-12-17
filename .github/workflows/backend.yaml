@@ -68,8 +68,8 @@ jobs:
         run: cargo test --locked --test http_integration -- --ignored --nocapture
       - name: Probar la publicación inicial y la actualización por push
         run: cargo test --locked --test ci_integration -- --ignored
-      - name: Probar el puente CI/CD y la observación del despliegue
-        run: cargo test --locked --bin kubero-wrapper cd::tests -- --ignored
+      - name: Probar con PostgreSQL los permisos de Kubero, el puente CI/CD y la observación del despliegue
+        run: cargo test --locked --bin kubero-wrapper -- --ignored
         env:
           DATABASE_URL: ${{ env.ATLAS_TEST_DATABASE_URL }}
       - name: Compilar el backend

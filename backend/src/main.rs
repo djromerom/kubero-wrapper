@@ -13,6 +13,7 @@ mod kubero_client;
 mod models;
 mod private_cd_pilot;
 mod routes;
+mod users;
 mod ws;
 
 use std::net::SocketAddr;

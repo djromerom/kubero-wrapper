@@ -1,5 +1,22 @@
 # Atlas Wrapper: manifiestos pendientes de aplicar
 
+## Habilitar la cuenta institucional Atlas
+
+La pestaña **Usuarios** permite que la cuenta con rol `atlas` conceda y retire el rol `admin` a cuentas ya registradas. Los administradores conservan el panel de clúster y la gestión de proyectos. Las operaciones de cada sesión se autorizan con el rol vigente en PostgreSQL. Cada cambio efectivo desde la pestaña queda registrado en `user_role_changes`.
+
+La migración `019_atlas_user_roles.sql` admite una sola cuenta con rol `atlas`. Una vez aplicada, un operador de PostgreSQL debe asignar ese rol a la cuenta administradora institucional existente y verificada. Desde `psql`, ejecutar el aviso de correo en una línea propia y revisar la fila antes de confirmar la transacción.
+
+```sql
+\prompt 'Correo institucional de Atlas: ' correo_atlas
+BEGIN;
+UPDATE users
+SET role = 'atlas', updated_at = NOW()
+WHERE email = :'correo_atlas' AND role = 'admin'
+RETURNING email, role;
+```
+
+Ejecutar `COMMIT;` si devuelve la cuenta institucional con el rol `atlas`. Si no hay filas o la cuenta es distinta, ejecutar `ROLLBACK;` y revisar los roles. Confirmar el acceso de la cuenta institucional a **Usuarios** y conservar al menos una cuenta con rol `admin` para las tareas de operación del clúster. La migración requiere la coordinación de esquema descrita en la [actualización automática](autodeploy/README.md#cambios-de-esquema-y-configuración).
+
 Infraestructura confirmada por el operador: namespace `atlas-wrapper` existente en K3s ARM64, StorageClass `local-path`, Traefik en `kube-system` con `app.kubernetes.io/name=traefik` y Cloudflare Tunnel mediante systemd en `k3s-atlas`. No se ha consultado ni modificado el clúster. Se reutilizan estos recursos; falta la ruta del dominio Atlas en el Tunnel existente. No instala ni cambia Woodpecker, Kubero, el canario, Traefik o cloudflared.
 
 `00-namespace-serviceaccounts.yaml` conserva la declaración del namespace existente y propone su ServiceAccount propio; no implica recrearlo, modificar la cuenta `default` ni sustituir las etiquetas de admisión que ya tenga. Revisar esas etiquetas en la validación futura; no borrar el namespace como instalación o rollback.

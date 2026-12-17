@@ -80,6 +80,23 @@ test('project lists and details use the authenticated backend', async () => {
   }
 });
 
+test('user administration uses the Atlas routes and obtains the current session role', async () => {
+  const calls = backend({ id: 'account', role: 'developer' });
+  await api.currentUser();
+  await api.atlasListUsers('a+b@example.invalid', 25);
+  await api.atlasChangeUserRole('account', 'developer');
+  assert.deepEqual(calls.map(({ url }) => url), [
+    '/api/auth/me',
+    '/api/atlas/users?q=a%2Bb%40example.invalid&offset=25',
+    '/api/atlas/users/account/role',
+  ]);
+  assert.equal(calls[0].options.cache, 'no-store');
+  assert.equal(calls[1].options.cache, 'no-store');
+  assert.equal(calls[2].options.method, 'PUT');
+  assert.deepEqual(JSON.parse(calls[2].options.body), { role: 'developer' });
+  assert.ok(calls.every(({ options }) => options.headers.Authorization === 'Bearer test-token'));
+});
+
 test('creation and legacy corrections send their real API payloads', async () => {
   const calls = backend({ id: 'project-1' });
   const project = {

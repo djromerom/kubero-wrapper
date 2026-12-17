@@ -43,7 +43,7 @@ pub struct AuthResponse {
     pub user: UserResponse,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, FromRow)]
 pub struct UserResponse {
     pub id: Uuid,
     pub email: String,
@@ -310,6 +310,8 @@ mod correction_tests {
 pub struct ProjectResponse {
     pub ci_managed: bool,
     pub ci: Option<crate::ci::CiRun>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage_bytes: Option<u64>,
     pub deletion_requested_at: Option<DateTime<Utc>>,
     pub deletion_error: Option<String>,
     pub id: Uuid,
@@ -335,6 +337,7 @@ impl From<Project> for ProjectResponse {
         Self {
             ci_managed: p.ci_managed,
             ci: None,
+            storage_bytes: None,
             id: p.id,
             deletion_requested_at: p.deletion_requested_at,
             deletion_error: p.deletion_error,

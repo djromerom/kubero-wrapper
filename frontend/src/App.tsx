@@ -9,6 +9,7 @@ import LandingPage from './LandingPage';
 import DashboardPage from './content/DashboardPage';
 import ProjectDetailPage from './content/ProjectDetailPage';
 import AdminPage from './content/AdminPage';
+import UsersPage from './content/UsersPage';
 import Layout from './Layout';
 import ProtectedRoute from './login/ProtectedRoute';
 import AdminRoute from './login/AdminRoute';
@@ -47,6 +48,7 @@ export default function App() {
               <Route path="projects/:id" element={<ProjectDetailPage />} />
               <Route path="admin" element={clusterPage} />
               <Route path="admin/projects" element={platformProjectsPage} />
+              <Route path="admin/users" element={<AdminRoute role="atlas"><UsersPage /></AdminRoute>} />
             </Route>
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>

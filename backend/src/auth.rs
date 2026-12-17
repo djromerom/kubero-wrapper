@@ -2,7 +2,7 @@ use axum::{
     extract::{Request, State},
     http::StatusCode,
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
     Json,
 };
 use argon2::{
@@ -13,7 +13,11 @@ use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation}
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{error::AppResult, models::Claims};
+use crate::{
+    error::{AppError, AppResult},
+    models::Claims,
+    routes::AppState,
+};
 
 pub fn hash_password(password: &str) -> AppResult<String> {
     let salt = SaltString::generate(&mut OsRng);
@@ -63,51 +67,44 @@ pub struct AuthUser {
 }
 
 pub async fn auth_middleware(
-    State(config): State<crate::config::Config>,
+    State(state): State<AppState>,
     mut req: Request,
     next: Next,
-) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, Response> {
     let auth_header = req
         .headers()
         .get("Authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "Missing or invalid Authorization header"})),
-        ))?;
-
-    match verify_jwt(auth_header, &config.jwt_secret) {
-        Ok(claims) => {
-            let auth_user = AuthUser {
-                id: Uuid::parse_str(&claims.sub).unwrap_or_default(),
-                role: claims.role,
-            };
-            req.extensions_mut().insert(auth_user);
-            Ok(next.run(req).await)
-        }
-        Err(_) => Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "Invalid or expired token"})),
-        )),
-    }
+        .ok_or_else(|| unauthorized("Missing or invalid Authorization header"))?;
+    let session_error = || unauthorized("Invalid or expired token");
+    let id = verify_jwt(auth_header, &state.config.jwt_secret)
+        .ok()
+        .and_then(|claims| Uuid::parse_str(&claims.sub).ok())
+        .ok_or_else(session_error)?;
+    // The session identifies the user. Permissions are read from the current account.
+    let role = sqlx::query_scalar::<_, String>("SELECT role FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|error| AppError::from(error).into_response())?
+        .ok_or_else(session_error)?;
+    req.extensions_mut().insert(AuthUser { id, role });
+    Ok(next.run(req).await)
 }
 
-pub async fn admin_middleware(
+fn unauthorized(message: &str) -> Response {
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": message }))).into_response()
+}
+
+pub async fn require_role(
+    State(role): State<&'static str>,
     req: Request,
     next: Next,
-) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let auth_user = req.extensions().get::<AuthUser>().ok_or((
-        StatusCode::UNAUTHORIZED,
-        Json(json!({"error": "Authentication required"})),
-    ))?;
-
-    if auth_user.role != "admin" {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({"error": "Admin access required"})),
-        ));
+) -> AppResult<Response> {
+    let auth_user = req.extensions().get::<AuthUser>().ok_or(AppError::Unauthorized)?;
+    if auth_user.role != role {
+        return Err(AppError::Forbidden);
     }
-
     Ok(next.run(req).await)
 }

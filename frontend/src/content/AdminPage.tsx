@@ -12,9 +12,10 @@ const storageFormat = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 
 
 function formatStorage(bytes?: number | null) {
   if (bytes == null) return 'Sin medición';
-  return bytes >= 2 ** 30
-    ? storageFormat.format(bytes / 2 ** 30) + ' GiB'
-    : storageFormat.format(bytes / 2 ** 20) + ' MiB';
+  if (bytes >= 2 ** 30) return storageFormat.format(bytes / 2 ** 30) + ' GiB';
+  if (bytes >= 2 ** 20) return storageFormat.format(bytes / 2 ** 20) + ' MiB';
+  if (bytes >= 2 ** 10) return storageFormat.format(bytes / 2 ** 10) + ' KiB';
+  return storageFormat.format(bytes) + ' B';
 }
 
 export default function AdminPage() {
@@ -38,12 +39,9 @@ export default function AdminPage() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-atlas-mist pb-5">
-        <div>
-          <h1 className="text-5xl leading-none">Proyectos de la plataforma</h1>
-          <p className="mt-2 text-sm text-atlas-muted">Supervisa el despliegue, el propósito y el almacenamiento de los proyectos registrados.</p>
-        </div>
-        <Link to="/admin" className="rounded-lg border border-atlas-mist px-4 py-2 text-sm hover:bg-atlas-mist">Ver clúster</Link>
+      <header>
+        <h1 className="text-5xl leading-none">Proyectos de la plataforma</h1>
+        <p className="mt-2 text-sm text-atlas-muted">Consulta el despliegue, el propósito y el uso de disco de los pods de cada proyecto.</p>
       </header>
       {error && <p role="alert" className="text-sm text-atlas-red">{error} <button type="button" className="underline" onClick={() => void refresh(true)}>Reintentar</button></p>}
       <section aria-label="Inventario de proyectos" aria-busy={loading} className="space-y-4">
@@ -65,7 +63,7 @@ export default function AdminPage() {
         {loading ? <p role="status" className="text-sm text-atlas-muted">Cargando proyectos…</p> : visible.length ? (
           <div className="rounded-xl border border-atlas-mist">
             <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_10rem_7.5rem_7rem] gap-4 rounded-t-xl bg-slate-50 px-4 py-3 text-xs font-semibold text-atlas-muted xl:grid">
-              <span>Proyecto</span><span>Propósito</span><span>Estado</span><span>Almacenamiento</span><span>Acciones</span>
+              <span>Proyecto</span><span>Propósito</span><span>Estado</span><span>Disco de pods</span><span>Acciones</span>
             </div>
             <ul className="divide-y divide-atlas-mist">
               {visible.map(({ project, stage, url }) => (
@@ -79,10 +77,10 @@ export default function AdminPage() {
                   </div>
                   <p className="break-words text-sm text-atlas-muted">{project.purpose || 'Sin propósito registrado'}</p>
                   <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-semibold ${stage.badge}`}>{stage.label}</span>
-                  <p className="text-sm tabular-nums text-atlas-muted"><span className="xl:sr-only">Almacenamiento: </span>{formatStorage(project.storage_bytes)}</p>
+                  <p className="text-sm tabular-nums text-atlas-muted"><span className="xl:sr-only">Disco de pods: </span>{formatStorage(project.storage_bytes)}</p>
                   <button type="button" aria-label={`Eliminar ${project.name}`} onClick={() => setRemoving(project)}
-                    className="inline-flex w-fit items-center gap-1.5 rounded-md border border-red-200 px-2.5 py-1.5 text-xs text-atlas-red hover:bg-red-50">
-                    <IconTrash size={15} aria-hidden="true" /> Eliminar
+                    className="inline-flex size-9 items-center justify-center rounded-full text-atlas-red hover:bg-red-50">
+                    <IconTrash size={18} aria-hidden="true" />
                   </button>
                 </li>
               ))}

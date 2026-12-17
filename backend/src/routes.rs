@@ -77,6 +77,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/admin/projects", get(admin_list_projects))
         .route("/api/admin/projects/:id", delete(admin_delete_project))
         .route("/api/admin/cluster", get(crate::cluster::status))
+        .route("/api/atlas/users", get(users::list))
         .route_layer(middleware::from_fn_with_state("admin", auth::require_role))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -84,7 +85,6 @@ pub fn create_router(state: AppState) -> Router {
         ));
 
     let atlas_routes = Router::new()
-        .route("/api/atlas/users", get(users::list))
         .route("/api/atlas/users/:id/role", axum::routing::put(users::change_role))
         .route_layer(middleware::from_fn_with_state("atlas", auth::require_role))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::auth_middleware));
@@ -357,7 +357,7 @@ async fn get_project_configuration(
 ) -> AppResult<Json<DeploymentConfig>> {
     let (owner, raw) = sqlx::query_as::<_, (Uuid, String)>(
         "SELECT user_id, deployment_config::text FROM projects WHERE id=$1 AND (user_id=$2 OR $3) AND status != 'deleted'",
-    ).bind(id).bind(user.id).bind(user.role == "admin").fetch_optional(&state.db).await?.ok_or(AppError::NotFound)?;
+    ).bind(id).bind(user.id).bind(user.is_admin()).fetch_optional(&state.db).await?.ok_or(AppError::NotFound)?;
     let mut config: DeploymentConfig = serde_json::from_str(&raw).map_err(|e| AppError::Internal(e.to_string()))?;
     if owner != user.id { for value in config.runtime_env.values_mut() { *value = "[oculto]".into(); } }
     Ok(Json(config))
@@ -380,7 +380,7 @@ async fn request_project_deletion(state: &AppState, id: Uuid, user: &AuthUser) -
     let mut tx = state.db.begin().await?;
     let (status, managed, app, domain) = sqlx::query_as::<_, (String, bool, Option<String>, Option<String>)>(
         "SELECT status::text,ci_managed,kubero_app,domain FROM projects WHERE id=$1 AND (user_id=$2 OR $3) FOR UPDATE")
-        .bind(id).bind(user.id).bind(user.role == "admin").fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound)?;
+        .bind(id).bind(user.id).bind(user.is_admin()).fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound)?;
     if status == "deleted" { return Ok((StatusCode::OK, Json(json!({"deleted":true})))); }
     let cd_target: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM cd_targets WHERE project_id=$1)")
         .bind(id).fetch_one(&mut *tx).await?;
@@ -517,7 +517,7 @@ async fn get_project(
     )
     .bind(id)
     .bind(auth_user.id)
-    .bind(auth_user.role == "admin")
+    .bind(auth_user.is_admin())
     .fetch_optional(&state.db)
     .await?
     .ok_or(AppError::NotFound)?;
@@ -546,7 +546,7 @@ async fn list_builds(
     )
     .bind(project_id)
     .bind(auth_user.id)
-    .bind(auth_user.role == "admin")
+    .bind(auth_user.is_admin())
     .fetch_all(&state.db)
     .await?;
 

@@ -91,12 +91,14 @@ async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_sessi
     let (kubero, done) = fixture(vec![
         login(&jwt),
         get(LIST, &jwt, 200, json!({"items":[{"name":"demo"}]})),
+        get(LIST, &jwt, 200, json!({"items":[{"name":"demo"}]})),
+        get(APPS, &jwt, 200, json!({"name":"demo","phases":[]})),
         get(APPS, &jwt, 200, json!({"name":"demo","phases":[]})),
     ]);
     let mut config = crate::config::Config::from_env().unwrap();
     config.jwt_secret = "atlas-test-signing-key".into();
     let mut tokens = Vec::new();
-    for role in ["admin", "developer"] {
+    for role in ["admin", "developer", "atlas"] {
         let user: uuid::Uuid = sqlx::query_scalar(
             "INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,'unused',$1) RETURNING id",
         )
@@ -109,6 +111,7 @@ async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_sessi
     }
     let admin = &tokens[0];
     let developer = &tokens[1];
+    let atlas = &tokens[2];
     let app = crate::routes::create_router(crate::routes::AppState {
         cd_observer: None,
         config,
@@ -127,6 +130,7 @@ async fn inventory_routes_require_an_atlas_admin_and_use_a_separate_kubero_sessi
             (Some(&jwt), StatusCode::UNAUTHORIZED),
             (Some(developer), StatusCode::FORBIDDEN),
             (Some(admin), StatusCode::OK),
+            (Some(atlas), StatusCode::OK),
         ] {
             let mut req = Request::get(path);
             if let Some(token) = bearer {

@@ -79,8 +79,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
+  const isAdmin = user?.role === 'admin' || user?.role === 'atlas';
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isAdmin: user?.role === 'admin', loading }}>
+    <AuthContext.Provider value={{ user, token, login, logout, isAdmin, loading }}>
       {children}
     </AuthContext.Provider>
   );

@@ -66,6 +66,12 @@ pub struct AuthUser {
     pub role: String,
 }
 
+impl AuthUser {
+    pub fn is_admin(&self) -> bool {
+        matches!(self.role.as_str(), "admin" | "atlas")
+    }
+}
+
 pub async fn auth_middleware(
     State(state): State<AppState>,
     mut req: Request,
@@ -103,7 +109,11 @@ pub async fn require_role(
     next: Next,
 ) -> AppResult<Response> {
     let auth_user = req.extensions().get::<AuthUser>().ok_or(AppError::Unauthorized)?;
-    if auth_user.role != role {
+    let allowed = match role {
+        "admin" => auth_user.is_admin(),
+        _ => auth_user.role == role,
+    };
+    if !allowed {
         return Err(AppError::Forbidden);
     }
     Ok(next.run(req).await)

@@ -78,7 +78,7 @@ pub async fn response(state: &AppState, project: Project) -> AppResult<ProjectRe
 
 pub(crate) async fn authorize(state: &AppState, user: &AuthUser, id: Uuid) -> AppResult<()> {
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1 AND (user_id=$2 OR $3) AND status!='deleted')")
-        .bind(id).bind(user.id).bind(user.role == "admin").fetch_one(&state.db).await?;
+        .bind(id).bind(user.id).bind(user.is_admin()).fetch_one(&state.db).await?;
     if !exists { return Err(AppError::NotFound); }
     Ok(())
 }

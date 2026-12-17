@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type AssignableRole, type User, type UserPage } from '../api';
+import { useAuth } from '../login/AuthContext';
 import { controlClassName } from '../shared/formStyles';
 
 const roles = {
@@ -10,6 +11,8 @@ const roles = {
 const pageSize = 25;
 
 export default function UsersPage() {
+  const { user: viewer } = useAuth();
+  const canManageUsers = viewer?.role === 'atlas';
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState({ text: '', offset: 0 });
   const [page, setPage] = useState<UserPage | null>(null);
@@ -72,7 +75,7 @@ export default function UsersPage() {
               <tr>
                 <th scope="col" className="px-4 py-3">Cuenta</th>
                 <th scope="col" className="px-4 py-3">Rol</th>
-                <th scope="col" className="px-4 py-3 text-right">Acción</th>
+                {canManageUsers && <th scope="col" className="px-4 py-3 text-right">Acción</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-atlas-mist">
@@ -88,7 +91,7 @@ export default function UsersPage() {
                     <td className="px-4 py-3">
                       <span className="rounded-full bg-atlas-mist px-2.5 py-1 text-xs font-semibold">{roles[user.role]}</span>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    {canManageUsers && <td className="px-4 py-3 text-right">
                       {user.role !== 'atlas' && (
                         <button type="button" aria-label={`${action} a ${user.email}`}
                           className="rounded-full border border-atlas-mist px-3 py-1.5 text-sm hover:bg-atlas-mist"
@@ -96,7 +99,7 @@ export default function UsersPage() {
                           {action}
                         </button>
                       )}
-                    </td>
+                    </td>}
                   </tr>
                 );
               })}
@@ -114,7 +117,7 @@ export default function UsersPage() {
             onClick={() => setQuery({ ...query, offset: query.offset + pageSize })}>Siguiente</button>
         </nav>
       )}
-      {selection && <RoleDialog {...selection} onClose={() => setSelection(null)} onSave={saved} />}
+      {canManageUsers && selection && <RoleDialog {...selection} onClose={() => setSelection(null)} onSave={saved} />}
     </div>
   );
 }

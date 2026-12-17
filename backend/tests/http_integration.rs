@@ -89,7 +89,14 @@ impl Fixture {
         self.request(Method::GET, users_route, "", Value::Null, StatusCode::UNAUTHORIZED).await?;
         self.request(Method::GET, users_route, &developer_token, Value::Null, StatusCode::FORBIDDEN).await?;
         self.request(Method::PUT, &user_route, &developer_token, json!({"role":"admin"}), StatusCode::FORBIDDEN).await?;
-        self.request(Method::GET, "/admin/projects", &atlas_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        self.request(Method::GET, "/admin/projects", &developer_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        let project: Uuid = sqlx::query_scalar("INSERT INTO projects(user_id,name,slug,repo_url) VALUES ($1,'Scope test',$2,'https://github.com/example/fixture') RETURNING id")
+            .bind(user).bind(format!("atlas-role-test-{user}")).fetch_one(&self.db).await?;
+        let projects = self.request(Method::GET, "/admin/projects", &atlas_token, Value::Null, StatusCode::OK).await?;
+        ensure!(projects.as_array().context("Expected project list")?.iter().any(|entry| entry["id"] == project.to_string()));
+        for suffix in ["", "/configuration", "/builds", "/ci/runs", "/deployment-status"] {
+            self.request(Method::GET, &format!("/projects/{project}{suffix}"), &atlas_token, Value::Null, StatusCode::OK).await?;
+        }
         let listed = self.request(Method::GET, &format!("{users_route}?q={email}"), &atlas_token, Value::Null, StatusCode::OK).await?;
         ensure!(listed == json!({"users":[{"id":user,"name":"Integration","email":email,"role":"developer"}],"has_more":false}),
             "Atlas must see only the matching account and its public profile fields");
@@ -106,12 +113,14 @@ impl Fixture {
         ensure!(signed_in["user"]["role"] == "admin");
         let admin_token = signed_in["token"].as_str().context("Missing admin token")?;
         self.request(Method::GET, "/admin/projects", admin_token, Value::Null, StatusCode::OK).await?;
-        self.request(Method::GET, users_route, admin_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        let admin_users = self.request(Method::GET, &format!("{users_route}?q={email}"), admin_token, Value::Null, StatusCode::OK).await?;
+        ensure!(admin_users["users"][0]["role"] == "admin", "Administrators can consult the user list");
         self.request(Method::PUT, &user_route, admin_token, json!({"role":"developer"}), StatusCode::FORBIDDEN).await?;
 
         let revoked = self.request(Method::PUT, &user_route, &atlas_token, json!({"role":"developer"}), StatusCode::OK).await?;
         ensure!(revoked["role"] == "developer");
         self.request(Method::GET, "/admin/projects", admin_token, Value::Null, StatusCode::FORBIDDEN).await?;
+        self.request(Method::GET, users_route, admin_token, Value::Null, StatusCode::FORBIDDEN).await?;
         let current = self.request(Method::GET, "/auth/me", admin_token, Value::Null, StatusCode::OK).await?;
         ensure!(current["role"] == "developer", "The existing session must see the current role");
         let history: Vec<(String, String)> = sqlx::query_as(

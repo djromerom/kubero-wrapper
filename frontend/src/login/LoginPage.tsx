@@ -33,8 +33,7 @@ export default function LoginPage() {
     try {
       const response = await api.login({ email, password });
       login(response.token, response.user);
-      const homeByRole = { atlas: '/admin/users', admin: '/admin', developer: '/projects' };
-      navigate(homeByRole[response.user.role], { replace: true });
+      navigate(response.user.role === 'developer' ? '/projects' : '/admin', { replace: true });
     } catch (cause) {
       setError((cause as Error).message);
     } finally {

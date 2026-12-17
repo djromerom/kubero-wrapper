@@ -193,7 +193,7 @@ async fn authorized<'a>(
     if id != p.project {
         return Err(AppError::NotFound);
     }
-    if user.role != "admin" || !current_admin(&state.db, user.id).await? {
+    if !user.is_admin() || !current_admin(&state.db, user.id).await? {
         return Err(AppError::Forbidden);
     }
     if !body.is_empty() {
@@ -205,7 +205,7 @@ async fn authorized<'a>(
 }
 async fn current_admin(db: &PgPool, id: Uuid) -> AppResult<bool> {
     Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role='admin')")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role IN ('admin', 'atlas'))")
             .bind(id)
             .fetch_one(db)
             .await?,

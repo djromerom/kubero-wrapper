@@ -48,7 +48,7 @@ export default function App() {
               <Route path="projects/:id" element={<ProjectDetailPage />} />
               <Route path="admin" element={clusterPage} />
               <Route path="admin/projects" element={platformProjectsPage} />
-              <Route path="admin/users" element={<AdminRoute><UsersPage /></AdminRoute>} />
+              <Route path="admin/users" element={<AdminRoute atlasOnly><UsersPage /></AdminRoute>} />
             </Route>
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>

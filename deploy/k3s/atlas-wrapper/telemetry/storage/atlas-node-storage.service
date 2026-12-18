@@ -7,4 +7,4 @@ ConditionHost=k3s-atlas
 Type=oneshot
 UMask=0077
 ExecStart=/usr/bin/python3 /usr/local/libexec/atlas-node-storage.py
-TimeoutStartSec=50s
+TimeoutStartSec=60s

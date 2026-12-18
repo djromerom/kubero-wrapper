@@ -24,7 +24,7 @@ journalctl -u atlas-node-storage.service -n 30 --no-pager
 
 ## Disco de los proyectos
 
-**Proyectos de la plataforma** muestra el uso de disco local de los pods en ejecución en `atlas-proyectos-production`. El colector suma `ephemeral-storage.usedBytes` de Kubelet, incluidos los logs, las capas de escritura y los volúmenes temporales en disco. El colector vincula cada pod a su `KuberoApp` por los UID de sus propietarios y publica únicamente el UID de la aplicación, el total de bytes y la hora de la muestra más antigua en `projects.json`. El Wrapper cruza esos datos con el UID registrado en CD y los entrega al administrador.
+**Proyectos de la plataforma** muestra el uso de disco local de los pods en ejecución en `atlas-proyectos-production` y `atlas-cd-piloto-production`. El colector suma `ephemeral-storage.usedBytes` de Kubelet, incluidos los logs, las capas de escritura y los volúmenes temporales en disco. El colector vincula cada pod a su `KuberoApp` por los UID de sus propietarios y publica únicamente el UID de la aplicación, el total de bytes y la hora de la muestra más antigua en `projects.json`. El Wrapper cruza esos datos con el UID registrado en CD y los entrega a los roles Atlas y Administrador.
 
 Vuelve a ejecutar `storage/install.sh` para actualizar un colector instalado. Si no hay pods en ejecución, falta la lectura de alguna réplica o la muestra supera tres minutos, la columna indica «Sin medición».
 

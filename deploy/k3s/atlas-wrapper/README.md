@@ -2,7 +2,7 @@
 
 ## Habilitar la cuenta institucional Atlas
 
-Los roles `atlas` y `admin` pueden operar el clúster, gestionar proyectos y consultar la pestaña **Usuarios**. La cuenta con rol `atlas` también puede conceder y retirar el rol `admin` a cuentas ya registradas. Las operaciones de cada sesión se autorizan con el rol vigente en PostgreSQL. Cada cambio efectivo desde la pestaña queda registrado en `user_role_changes`.
+Los roles `atlas` y `admin` pueden operar el clúster y gestionar proyectos. La pestaña **Usuarios** está reservada a la cuenta con rol `atlas`, que puede consultar las cuentas registradas y conceder o retirar el rol `admin`. Las operaciones de cada sesión se autorizan con el rol vigente en PostgreSQL. Cada cambio efectivo desde la pestaña queda registrado en `user_role_changes`.
 
 La migración `019_atlas_user_roles.sql` admite una sola cuenta con rol `atlas`. Una vez aplicada, un operador de PostgreSQL debe asignar ese rol a la cuenta administradora institucional existente y verificada. Desde `psql`, ejecutar el aviso de correo en una línea propia y revisar la fila antes de confirmar la transacción.
 

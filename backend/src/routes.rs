@@ -77,7 +77,6 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/admin/projects", get(admin_list_projects))
         .route("/api/admin/projects/:id", delete(admin_delete_project))
         .route("/api/admin/cluster", get(crate::cluster::status))
-        .route("/api/atlas/users", get(users::list))
         .route_layer(middleware::from_fn_with_state("admin", auth::require_role))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -85,6 +84,7 @@ pub fn create_router(state: AppState) -> Router {
         ));
 
     let atlas_routes = Router::new()
+        .route("/api/atlas/users", get(users::list))
         .route("/api/atlas/users/:id/role", axum::routing::put(users::change_role))
         .route_layer(middleware::from_fn_with_state("atlas", auth::require_role))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::auth_middleware));

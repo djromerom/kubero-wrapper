@@ -113,8 +113,7 @@ impl Fixture {
         ensure!(signed_in["user"]["role"] == "admin");
         let admin_token = signed_in["token"].as_str().context("Missing admin token")?;
         self.request(Method::GET, "/admin/projects", admin_token, Value::Null, StatusCode::OK).await?;
-        let admin_users = self.request(Method::GET, &format!("{users_route}?q={email}"), admin_token, Value::Null, StatusCode::OK).await?;
-        ensure!(admin_users["users"][0]["role"] == "admin", "Administrators can consult the user list");
+        self.request(Method::GET, &format!("{users_route}?q={email}"), admin_token, Value::Null, StatusCode::FORBIDDEN).await?;
         self.request(Method::PUT, &user_route, admin_token, json!({"role":"developer"}), StatusCode::FORBIDDEN).await?;
 
         let revoked = self.request(Method::PUT, &user_route, &atlas_token, json!({"role":"developer"}), StatusCode::OK).await?;

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 NODES = ("k3s-atlas", "k3s-hyas", "k3s-maia")
 NAMESPACE = "atlas-wrapper"
 SNAPSHOT = "atlas-node-storage"
-PROJECT_NAMESPACE = "atlas-proyectos-production"
+PROJECT_NAMESPACES = ("atlas-proyectos-production", "atlas-cd-piloto-production")
 
 
 def kubectl(*args, data=None):
@@ -34,7 +34,7 @@ def owner(resource, kind):
                  if ref["kind"] == kind and (kind == "KuberoApp" or ref.get("controller") is True)), None)
 
 
-def project_readings(items, summaries, now):
+def project_readings(items, summaries, namespace, now):
     # Use Kubernetes owner UIDs so another project or a replacement app cannot inherit a reading.
     apps = {item["metadata"]["uid"] for item in items if item["kind"] == "KuberoApp"}
     deployments = {item["metadata"]["uid"]: owner(item, "KuberoApp")
@@ -53,7 +53,7 @@ def project_readings(items, summaries, now):
     for node, summary in summaries.items():
         for pod in summary.get("pods", []):
             ref = pod.get("podRef", {})
-            if ref.get("namespace") != PROJECT_NAMESPACE or not ref.get("uid"):
+            if ref.get("namespace") != namespace or not ref.get("uid"):
                 continue
             storage = pod.get("ephemeral-storage", {})
             used = storage.get("usedBytes")
@@ -94,12 +94,13 @@ def main():
         print(f"{node}: {sample['used_bytes']} de {sample['capacity_bytes']} bytes · {sample['observed_at']}")
 
     projects = {}
-    try:
-        source = kubectl("-n", PROJECT_NAMESPACE, "get",
-                         "kuberoapps.application.kubero.dev,deployments.apps,replicasets.apps,pods", "-o", "json")
-        projects = project_readings(json.loads(source)["items"], summaries, datetime.now(timezone.utc))
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
-        print(f"No se pudo medir el almacenamiento de los proyectos ({type(error).__name__})", file=sys.stderr)
+    for namespace in PROJECT_NAMESPACES:
+        try:
+            source = kubectl("-n", namespace, "get",
+                             "kuberoapps.application.kubero.dev,deployments.apps,replicasets.apps,pods", "-o", "json")
+            projects.update(project_readings(json.loads(source)["items"], summaries, namespace, datetime.now(timezone.utc)))
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+            print(f"{namespace}: no se pudo medir el almacenamiento de los proyectos ({type(error).__name__})", file=sys.stderr)
 
     snapshot = {
         "apiVersion": "v1", "kind": "ConfigMap",
